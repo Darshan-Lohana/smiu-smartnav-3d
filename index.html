@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI-Powered Smart Uni Assistant — SMIU 3D Campus Navigator</title>
+<meta name="description" content="Three.js campus navigator visualising BFS, DFS, UCS, Greedy and A* search on a 3D model of the SMIU campus.">
+<link rel="stylesheet" href="style.css">
+
+</head>
+<body>
+<div id="viewport"></div>
+
+<!-- ================= Loader / error screen ================= -->
+<div id="loader">
+  <div class="loader-card glass">
+    <div class="crest">🎓</div>
+    <h1>SMIU 3D Campus Navigator</h1>
+    <p class="muted">AI-Powered Smart Uni Assistant</p>
+    <div class="bar"><span id="loaderBar"></span></div>
+    <p id="loaderText" class="muted small">Loading campus navigator…</p>
+    <div id="loaderError" hidden></div>
+  </div>
+</div>
+
+<!-- ================= Top bar ================= -->
+<header id="topbar" class="glass">
+  <div class="brand">
+    <div class="logo">S</div>
+    <div>
+      <div class="title">Smart Uni Assistant <span class="accent">· SMIU 3D Campus Navigator</span></div>
+      <div class="subtitle">State-space search lab · BFS · DFS · UCS · Greedy · A*</div>
+    </div>
+  </div>
+  <div class="top-controls">
+    <div class="seg" id="todSeg" title="Time of day (T)">
+      <button data-tod="day" class="active">☀️ Day</button>
+      <button data-tod="golden">🌇 Golden</button>
+      <button data-tod="night">🌙 Night</button>
+    </div>
+    <div class="seg" id="camSeg" title="Camera (1/2/V)">
+      <button data-cam="third">🧍 3rd Person</button>
+      <button data-cam="drone" class="active">🚁 Drone</button>
+      <button data-cam="first">👁 First Person</button>
+    </div>
+    <div class="seg toggles">
+      <button id="tgGraph" class="active" title="Graph overlay (G)">🕸 Graph</button>
+      <button id="tgLabels" class="active" aria-pressed="true" aria-keyshortcuts="L" title="Show or hide scene labels (L)">🏷 Labels ON</button>
+      <button id="tgXray" title="X-ray buildings (X)">🔍 X-Ray</button>
+      <button id="tgFx" class="active" title="Bloom & shadows quality">✨ FX</button>
+      <button id="btnHelp" title="Help (H)">❔</button>
+    </div>
+  </div>
+</header>
+
+<!-- ================= Left panel: mission control ================= -->
+<aside id="leftPanel" class="glass panel">
+  <button class="collapse" data-target="leftPanel" title="Collapse">⟨</button>
+  <section id="vueMission">
+    <h2>🧭 Mission Control</h2>
+    <label class="field"><span>Initial State <b class="c-start">S₀</b></span>
+      <div class="row"><select @change="setStart($event)" id="startSel"></select><button id="btnHere" @click="usePosition" class="icon" title="Use the avatar's current position">📍</button></div>
+    </label>
+    <label class="field"><span>Goal State <b class="c-goal">S<sub>G</sub></b></span>
+      <div class="row"><select @change="setGoal($event)" id="goalSel"></select><button id="btnSwap" @click="swap" class="icon" title="Swap start and goal">⇅</button></div>
+    </label>
+    <div class="field"><span>Search Algorithm</span>
+      <div class="algos" id="algoPills">
+        <button v-for="algorithm in algorithms" :key="algorithm.key" :data-algo="algorithm.key"
+          :class="{ active: selectedAlgorithm === algorithm.key }"
+          :aria-pressed="selectedAlgorithm === algorithm.key" @click="setAlgorithm(algorithm.key)">{{ algorithm.label }}</button>
+      </div>
+      <div id="algoInfo" class="muted small"></div>
+    </div>
+    <label class="field"><span>Animation speed <b id="speedVal">{{ searchSpeedLabel }}</b></span>
+      <input id="speed" @input="setSearchSpeed($event)" type="range" min="0" max="8" step="1" value="3">
+    </label>
+    <div class="btn-grid">
+      <button id="btnRun" @click="search" class="primary">▶ Run Search</button>
+      <button id="btnStep" @click="step" title="Step one expansion (N)">⏭ Step</button>
+      <button id="btnPause" @click="pause" title="Pause / resume (Space)">⏸ Pause</button>
+      <button id="btnReset" @click="reset" title="Reset (R)">⟲ Reset</button>
+      <button id="btnWalk" @click="walk" class="go">🚶 Walk Path</button>
+      <button id="btnStopWalk" @click="stop">⏹ Stop</button>
+    </div>
+    <div class="checks">
+      <label><input type="checkbox" id="chkAvoidStairs" :checked="stepFree" @change="setStepFree($event)"> ♿ Step-free</label>
+      <label><input type="checkbox" id="chkAutoWalk" @change="setAutoWalk($event)" checked> Auto-walk</label>
+      <label><input type="checkbox" id="chkRun" @change="setRun($event)"> 🏃 Run</label>
+      <label><input type="checkbox" id="chkFollow" @change="setFollow($event)" checked> Drone follows</label>
+    </div>
+    <label class="field"><span>Walk speed <b id="walkVal">{{ walkSpeed }}×</b></span>
+      <input id="walkSpeed" @input="setWalkSpeed($event)" type="range" min="1" max="6" step="1" value="1">
+    </label>
+    <details class="demo-scenarios">
+      <summary>Class demo scenarios</summary>
+      <button v-for="scenario in scenarios" :key="scenario.id" @click="runScenario(scenario)">
+        {{ scenario.label }}
+      </button>
+    </details>
+  </section>
+  <section>
+    <h2>⚡ Event Simulator</h2>
+    <div id="eventList" class="events"></div>
+  </section>
+  <section>
+    <h2>📡 Live Telemetry</h2>
+    <div class="telemetry" id="telemetry">
+      <div><span>Status</span><b id="tStatus">Idle</b></div>
+      <div><span>Expanded</span><b id="tExpanded">0</b></div>
+      <div><span>Frontier</span><b id="tFrontier">0</b></div>
+      <div><span>Max frontier</span><b id="tMaxFrontier">0</b></div>
+      <div><span>Explored</span><b id="tExplored">0</b></div>
+      <div><span>Path cost</span><b id="tCost">—</b></div>
+    </div>
+    <div id="tMessage" class="muted small mono"></div>
+  </section>
+</aside>
+
+<!-- ================= Right drawer: formalism / tree / benchmark ================= -->
+<aside id="rightDrawer" class="glass panel">
+  <button class="collapse" data-target="rightDrawer" title="Collapse">⟩</button>
+  <nav class="tabs">
+    <button data-tab="tabFormal" class="active">📐 Formalism</button>
+    <button data-tab="tabTree">🌳 Search Tree</button>
+    <button data-tab="tabBench">📊 Benchmark</button>
+    <button data-tab="tabRoute">↗ Directions</button>
+  </nav>
+  <div id="tabFormal" class="tab active"></div>
+  <section id="tabRoute" class="tab">
+    <div id="vueRoute">
+      <h2>Route directions</h2>
+      <p v-if="route.status === 'idle'" class="muted">Run a search to see your route here.</p>
+      <p v-else-if="route.status === 'searching'" class="muted" role="status">Finding a route…</p>
+      <div v-else>
+        <h3>{{ route.start }} → {{ route.goal }}</h3>
+        <p v-if="route.status === 'blocked'" role="status">No route under the current conditions.</p>
+        <template v-else>
+          <div class="route-metrics">
+            <span>{{ route.distance }} m</span><span>{{ route.minutes }} min est.</span>
+            <span>{{ route.stepFree ? 'Step-free' : 'Stairs allowed' }}</span>
+          </div>
+          <ol class="route-steps">
+            <li v-for="(step, index) in route.steps" :key="index">{{ step.icon }} {{ step.text }}</li>
+          </ol>
+          <p v-if="!route.steps.length">You are already at the destination.</p>
+        </template>
+      </div>
+      <p class="muted small">Approximate campus model for an AI-search lab.</p>
+    </div>
+  </section>
+  <div id="tabTree" class="tab">
+    <div class="tree-tools">
+      <span class="legend-inline"><i style="--c:#00e5ff"></i>root <i style="--c:#ffb300"></i>frontier <i style="--c:#ff2d55"></i>expanded <i style="--c:#00ff88"></i>path <i style="--c:#ff3df2"></i>goal</span>
+      <button id="treeFit" class="small-btn">Fit</button>
+    </div>
+    <div class="tree-wrap"><canvas id="treeCanvas"></canvas><div id="treeTip" class="tip" hidden></div></div>
+    <div class="muted small">Numbers inside nodes = expansion order. Drag to pan · wheel to zoom · hover for g, h, f.</div>
+    <div id="frontierList"></div>
+  </div>
+  <div id="tabBench" class="tab">
+    <div class="bench-tools">
+      <button id="btnRunAll" class="primary small-btn">Run all 5 on current route</button>
+      <button id="btnCsv" class="small-btn">⬇ CSV</button>
+      <button id="btnClearBench" class="small-btn">Clear</button>
+    </div>
+    <div id="benchChart"></div>
+    <div class="table-wrap"><table id="benchTable">
+      <thead><tr><th>Algorithm</th><th>Route</th><th title="Nodes expanded">Exp.</th><th title="Nodes generated">Gen.</th><th title="Max frontier size">Max F</th><th>Cost (m)</th><th>Hops</th><th>Time (ms)</th><th>Optimal</th></tr></thead>
+      <tbody></tbody>
+    </table></div>
+  </div>
+</aside>
+
+<!-- ================= AI assistant bar ================= -->
+<div id="assistant" class="glass">
+  <div id="chatLog"></div>
+  <div class="chips" id="chips">
+    <button>Take me to my AI Lab in IT-201</button>
+    <button>Where is Sir Shahnawaz Bhutto Auditorium?</button>
+    <button>Find fastest route from Talpur House to IT-201 avoiding stairs</button>
+    <button>Compare A* vs BFS to Library</button>
+  </div>
+  <form id="chatForm" autocomplete="off">
+    <button type="button" id="btnMic" class="icon" title="Voice command">🎙</button>
+    <input id="chatInput" placeholder="Ask the Smart Uni Assistant… e.g. “Take me to the Jinnah Museum”">
+    <button type="button" id="btnVoice" class="icon" title="Spoken replies on/off">🔈</button>
+    <button type="submit" class="primary">Ask</button>
+  </form>
+</div>
+
+<div id="legend" class="glass">
+  <div><i style="--c:#00e5ff"></i>Initial S₀</div><div><i style="--c:#ff3df2"></i>Goal S<sub>G</sub></div>
+  <div><i style="--c:#ffb300"></i>Frontier</div><div><i style="--c:#ff2d55"></i>Explored</div>
+  <div><i style="--c:#00ff88"></i>Final path</div><div><i style="--c:#ff8a3d"></i>Congested edge</div>
+</div>
+
+<div id="contextMenu" class="glass" hidden></div>
+<div id="hoverTip" class="tip" hidden></div>
+<div id="toasts"></div>
+
+<div id="helpModal" hidden>
+  <div class="glass modal">
+    <button class="close" id="helpClose">✕</button>
+    <h2>How to use the navigator</h2>
+    <div class="help-grid">
+      <div><h3>Search</h3><p>Pick S₀ and S<sub>G</sub> (or click any glowing node / building in 3D), choose an algorithm and press <kbd>▶ Run</kbd>. Watch the frontier (amber) and explored set (red) flood the campus, then the avatar walks the emerald path.</p></div>
+      <div><h3>Keys</h3><p><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> cameras · <kbd>V</kbd> first person · <kbd>W A S D</kbd>/arrows walk · <kbd>Shift</kbd> run · <kbd>Space</kbd> pause · <kbd>N</kbd> step · <kbd>R</kbd> reset · <kbd>G</kbd> graph · <kbd>L</kbd> labels · <kbd>X</kbd> x-ray · <kbd>T</kbd> time of day · <kbd>Enter</kbd> chat</p></div>
+      <div><h3>Assistant</h3><p>Type or speak: “Take me to my AI Lab in IT-201”, “Compare A* vs BFS to Library”, “Find fastest route from Talpur House to IT-201 avoiding stairs”, “Night mode”, “Start rain”.</p></div>
+      <div><h3>Events</h3><p>Toggle Convocation crowd, Lunch rush, Rain or Elevator outage to re-weight edges c(s,a,s′) — UCS & A* reroute live.</p></div>
+    </div>
+    <p class="muted small">The campus layout is a stylised, scaled model built for an AI-search lab; it is not an official SMIU map.</p>
+  </div>
+</div>
+
+<script>
+  // Friendly diagnostics if ES modules / CDN cannot load (e.g. opened via file://)
+  window.__smiuFail = function (msg) {
+    var e = document.getElementById('loaderError');
+    e.hidden = false;
+    e.innerHTML = msg;
+    document.getElementById('loaderText').textContent = 'Could not start.';
+  };
+  setTimeout(function () {
+    if (!window.__SMIU_READY && !window.__SMIU_LOADING) {
+      window.__smiuFail(location.protocol === 'file:'
+        ? '<b>ES modules are blocked on file://</b><br>Serve the folder over HTTP, e.g. run <code>start.bat</code> on Windows or follow the instructions in <code>README.md</code>.'
+        : '<b>The campus navigator could not load.</b><br>Reload the page or check the project setup in README.md.');
+    }
+  }, 9000);
+</script>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

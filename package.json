@@ -1,0 +1,19 @@
+{
+  "name": "smiu-campus-navigator",
+  "version": "1.0.0",
+  "description": "Vue 3 and Three.js campus navigator with interactive AI search demonstrations.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --base=./",
+    "preview": "vite preview"
+  },
+  "type": "module",
+  "dependencies": {
+    "three": "0.160.0",
+    "vue": "3.5.26"
+  },
+  "devDependencies": {
+    "vite": "7.3.8"
+  },
+  "private": true
+}

@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LOADING</title>
+<style>html,body{margin:0;height:100%;overflow:hidden;background:#000}#err{position:fixed;top:0;left:0;color:#f66;font:12px monospace;white-space:pre-wrap;z-index:9}</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="err"></div>
+<script type="module">
+// Scene-only preview used for headless smoke tests:  preview.html?view=drone|gate|it|night
+import * as THREE from 'three';
+import { CampusGraph } from '../js/campusData.js';
+import { createTextures } from '../js/textures.js';
+import { Environment } from '../js/environment.js';
+import { buildCampus } from '../js/campusBuilder.js';
+try {
+  const q = new URLSearchParams(location.search);
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  document.body.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.25, 3500);
+  const graph = new CampusGraph();
+  const t0 = performance.now();
+  const T = createTextures(renderer.capabilities.getMaxAnisotropy());
+  const env = new Environment(renderer, scene);
+  const campus = buildCampus(scene, graph, T);
+  env.onChange((s) => campus.applyLighting(s));
+  const mode = q.get('tod') || 'day';
+  env.setTimeOfDay(mode, true);
+  campus.applyLighting(env.state);
+  const views = {
+    drone: [[-95, 120, 150], [0, 0, -5]],
+    gate: [[0, 6, 95], [0, 8, -20]],
+    mb: [[22, 14, 10], [0, 10, -30]],
+    it: [[-40, 18, -10], [-66, 12, -50]],
+    talpur: [[80, 12, 10], [60, 5, -25]],
+    aux: [[-20, 16, 70], [-62, 6, 44]],
+  };
+  const [p, t] = views[q.get('view') || 'drone'];
+  camera.position.set(...p);
+  camera.lookAt(...t);
+  const build = performance.now() - t0;
+  let tris = 0;
+  scene.traverse((o) => { if (o.isMesh && o.geometry.index) tris += o.geometry.index.count / 3; else if (o.isMesh) tris += o.geometry.attributes.position.count / 3; });
+  for (let i = 0; i < 3; i++) { env.update(0.016, camera); campus.update(0.016, i * 0.016, camera); renderer.render(scene, camera); }
+  document.title = `OK build=${build.toFixed(0)}ms tris=${Math.round(tris)} calls=${renderer.info.render.calls}`;
+} catch (e) {
+  document.getElementById('err').textContent = e.stack || e;
+  document.title = 'ERROR ' + (e.message || e);
+}
+</script>
+</body>
+</html>

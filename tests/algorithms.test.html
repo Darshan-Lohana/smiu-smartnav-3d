@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>RUNNING</title>
+<style>
+  body { font: 13px/1.5 Consolas, monospace; background: #0b1020; color: #d7e3ff; padding: 16px; }
+  .pass { color: #34d399; } .fail { color: #ff4d6d; } h1 { font-size: 16px; }
+</style>
+</head>
+<body>
+<h1>SMIU Navigator — search algorithm test-suite</h1>
+<pre id="out"></pre>
+<script type="module">
+import { CampusGraph, EVENTS } from '../js/campusData.js';
+import { SearchProblem, ALGORITHMS, ALGORITHM_ORDER, runSearch, PriorityQueue } from '../js/searchAlgorithms.js';
+
+const out = document.getElementById('out');
+let failures = 0, checks = 0;
+const log = (msg, cls = '') => { out.innerHTML += cls ? `<span class="${cls}">${msg}</span>\n` : msg + '\n'; };
+const assert = (cond, msg) => { checks++; if (!cond) { failures++; if (failures < 40) log('✘ ' + msg, 'fail'); } };
+
+try {
+  const graph = new CampusGraph();
+  const ids = [...graph.nodes.keys()];
+  log(`Nodes |V| = ${ids.length}, edges |E| = ${graph.edges.length}`);
+  assert(ids.length >= 30, 'needs 30+ nodes');
+
+  // --- Priority queue sanity -------------------------------------------------
+  const pq = new PriorityQueue();
+  const vals = Array.from({ length: 200 }, () => Math.random() * 100);
+  vals.forEach((v, i) => pq.push(i, v));
+  let prev = -Infinity, ok = true;
+  while (pq.size) { const i = pq.pop(); if (vals[i] < prev) ok = false; prev = vals[i]; }
+  assert(ok, 'priority queue pops in non-decreasing order');
+
+  // --- Reference implementations ---------------------------------------------
+  function dijkstra(start) {
+    const dist = new Map(ids.map((id) => [id, Infinity]));
+    const done = new Set();
+    dist.set(start, 0);
+    for (;;) {
+      let u = null, best = Infinity;
+      for (const [id, d] of dist) if (!done.has(id) && d < best) { best = d; u = id; }
+      if (u === null) break;
+      done.add(u);
+      for (const nb of graph.neighbors(u)) {
+        if (best + nb.cost < dist.get(nb.to)) dist.set(nb.to, best + nb.cost);
+      }
+    }
+    return dist;
+  }
+  function hops(start) {
+    const d = new Map([[start, 0]]); const q = [start];
+    while (q.length) { const u = q.shift(); for (const nb of graph.neighbors(u)) if (!d.has(nb.to)) { d.set(nb.to, d.get(u) + 1); q.push(nb.to); } }
+    return d;
+  }
+  function pathCost(path) {
+    let c = 0;
+    for (let i = 1; i < path.length; i++) {
+      const e = graph.findEdge(path[i - 1], path[i]);
+      if (!e) return NaN;
+      c += graph.edgeCost(e, path[i - 1], path[i]);
+    }
+    return c;
+  }
+
+  const scenarios = [
+    { name: 'baseline', events: [], avoidStairs: false },
+    { name: 'rain', events: ['rain'], avoidStairs: false },
+    { name: 'convocation + lunch rush', events: ['convocation', 'lunchRush'], avoidStairs: false },
+    { name: 'elevator outage + avoid stairs', events: ['elevatorOutage'], avoidStairs: true },
+    { name: 'everything on', events: Object.keys(EVENTS), avoidStairs: true },
+  ];
+
+  for (const sc of scenarios) {
+    graph.setConditions({ activeEvents: sc.events, avoidStairs: sc.avoidStairs });
+    assert(graph.heuristicIsConsistent(), `[${sc.name}] heuristic consistent`);
+    const reach = hops('GATE');
+    if (sc.avoidStairs) {
+      assert(!reach.has('IT_201'), `[${sc.name}] upper floors unreachable without lift or stairs`);
+      assert(graph.edges.filter((edge) => ['stairs', 'steps'].includes(edge.type)).every((edge) => graph.isDisabled(edge)),
+        `[${sc.name}] stairs and entrance steps are closed`);
+    } else {
+      assert(reach.has('IT_201'), `[${sc.name}] AI Lab is reachable`);
+    }
+    let pairs = 0, aStarSaved = 0;
+    const exp = Object.fromEntries(ALGORITHM_ORDER.map((k) => [k, 0]));
+    for (const s of ids) {
+      const ref = dijkstra(s), refHops = hops(s);
+      for (const g of ids) {
+        const problem = new SearchProblem(graph, s, g);
+        const res = Object.fromEntries(ALGORITHM_ORDER.map((k) => [k, runSearch(k, problem)]));
+        if (s !== g && !Number.isFinite(ref.get(g))) {        // unreachable: every algorithm must report failure
+          for (const k of ALGORITHM_ORDER) assert(!res[k].success, `[${sc.name}] ${k} ${s}->${g} must fail (unreachable)`);
+          continue;
+        }
+        pairs++;
+        for (const k of ALGORITHM_ORDER) {
+          const r = res[k];
+          exp[k] += r.metrics.expanded;
+          assert(r.success, `[${sc.name}] ${k} ${s}->${g} succeeds`);
+          if (!r.success) continue;
+          assert(r.path[0] === s && r.path[r.path.length - 1] === g, `[${sc.name}] ${k} path endpoints ${s}->${g}`);
+          const pc = pathCost(r.path);
+          assert(Math.abs(pc - r.cost) < 1e-6, `[${sc.name}] ${k} reported cost matches edges ${s}->${g} (${pc} vs ${r.cost})`);
+          assert(r.cost + 1e-6 >= ref.get(g), `[${sc.name}] ${k} cost never below optimum ${s}->${g}`);
+        }
+        assert(Math.abs(res.ucs.cost - ref.get(g)) < 1e-6, `[${sc.name}] UCS optimal ${s}->${g}: ${res.ucs.cost} vs ${ref.get(g)}`);
+        assert(Math.abs(res.astar.cost - ref.get(g)) < 1e-6, `[${sc.name}] A* optimal ${s}->${g}: ${res.astar.cost} vs ${ref.get(g)}`);
+        assert(res.bfs.hops === refHops.get(g), `[${sc.name}] BFS minimal hops ${s}->${g}: ${res.bfs.hops} vs ${refHops.get(g)}`);
+        if (res.astar.metrics.expanded <= res.ucs.metrics.expanded) aStarSaved++;
+      }
+    }
+    log(`[${sc.name}] ${pairs} start/goal pairs · total expansions: ` +
+      ALGORITHM_ORDER.map((k) => `${ALGORITHMS[k].short}=${exp[k]}`).join(', ') +
+      ` · A* ≤ UCS expansions in ${(100 * aStarSaved / pairs).toFixed(1)}% of pairs`);
+  }
+
+  graph.setConditions({ activeEvents: [], avoidStairs: true });
+  for (const algorithm of ALGORITHM_ORDER) {
+    const route = runSearch(algorithm, new SearchProblem(graph, 'GATE', 'IT_201'));
+    const types = route.path.slice(1).map((id, index) => graph.findEdge(route.path[index], id).type);
+    assert(route.success && types.includes('ramp') && types.includes('elevator')
+      && !types.some((type) => ['stairs', 'steps'].includes(type)),
+      `${algorithm} uses the ramp and elevator in step-free mode`);
+  }
+
+  // --- Trace mode yields consistent snapshots --------------------------------
+  graph.setConditions({ activeEvents: [], avoidStairs: false });
+  for (const k of ALGORITHM_ORDER) {
+    const it = ALGORITHMS[k].fn(new SearchProblem(graph, 'GATE', 'IT_201'));
+    let r, steps = 0, last = null;
+    while (!(r = it.next()).done) { steps++; last = r.value; }
+    assert(last && last.type === 'goal', `${k} trace ends with goal snapshot`);
+    assert(r.value.success && r.value.path.join() === last.path.join(), `${k} trace result matches final snapshot`);
+    log(`${ALGORITHMS[k].short.padEnd(6)} GATE→IT_201: cost ${r.value.cost.toFixed(1)} m, hops ${r.value.hops}, expanded ${r.value.metrics.expanded}, max frontier ${r.value.metrics.maxFrontier}, ${steps} snapshots`);
+  }
+
+  // --- Spot-check demo scenarios ----------------------------------------------
+  const route = (s, g) => runSearch('astar', new SearchProblem(graph, s, g));
+  const base = route('GATE', 'IT_201');
+  graph.setConditions({ activeEvents: ['lunchRush'] });
+  const lunch = route('GATE', 'IT_201');
+  log(`Lunch-rush reroute GATE→IT_201: ${base.path.includes('WEST_WALK') && !lunch.path.includes('CAFETERIA') ? 'ok' : 'check'} | base via ${base.path.join(' › ')}\n   lunch via ${lunch.path.join(' › ')}`);
+  graph.setConditions({ activeEvents: [] });
+  const it5 = route('IT_LOBBY', 'IT_501');
+  assert(it5.path.some((s) => s.startsWith('IT_E')), 'IT_LOBBY→IT_501 should use the elevator');
+  graph.setConditions({ activeEvents: ['elevatorOutage'] });
+  const it5b = route('IT_LOBBY', 'IT_501');
+  assert(it5b.success && !it5b.path.some((s) => s.startsWith('IT_E')), 'elevator outage forces stairs');
+  graph.setConditions({ activeEvents: [] });
+  const one = route('IT_LOBBY', 'INCUBATION');
+  const two = route('IT_S0', 'IT_201');
+  log(`Vertical choice — IT_LOBBY→INCUBATION: ${one.path.some((s) => s.startsWith('IT_E')) ? 'elevator' : 'stairs'}, ` +
+    `IT_S0→IT_201: ${two.path.some((s) => s.startsWith('IT_E')) ? 'elevator' : 'stairs'}, IT_LOBBY→IT_501: elevator`);
+} catch (err) {
+  failures++;
+  log('EXCEPTION: ' + (err && err.stack || err), 'fail');
+}
+
+log(`\n${checks} checks, ${failures} failures`, failures ? 'fail' : 'pass');
+document.title = failures ? `FAIL ${failures}` : `PASS ${checks}`;
+document.body.dataset.done = '1';
+</script>
+</body>
+</html>

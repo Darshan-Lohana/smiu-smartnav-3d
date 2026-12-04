@@ -1,0 +1,684 @@
+/**
+ * main.js — application bootstrap & orchestration.
+ *   scene loop · search playback (generator stepping) · raycast picking (click any
+ *   node / building to set S0 / SG) · search-tree sync · event re-weighting & live
+ *   re-planning · assistant intents · benchmark · cameras · keyboard shortcuts.
+ */
+import * as THREE from 'three';
+import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+
+import { CampusGraph, BUILDINGS, EVENTS, floorName } from './campusData.js';
+import { SearchProblem, ALGORITHMS, ALGORITHM_ORDER, runSearch, benchmarkSearch } from './searchAlgorithms.js';
+import { createTextures } from './textures.js';
+import { Environment } from './environment.js';
+import { buildCampus } from './campusBuilder.js';
+import { GraphOverlay } from './graphOverlay.js';
+import { CharacterController, CameraRig } from './characterController.js';
+import { SearchTreeView } from './searchTreeView.js';
+import { SmartAssistant } from './assistant.js';
+import { UI } from './ui.js';
+import { mountNavigator } from './navigatorVue.js';
+
+window.__SMIU_LOADING = true;
+const $ = (id) => document.getElementById(id);
+const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
+const params = new URLSearchParams(location.search);
+if (params.has('test')) {      // headless test mode: surface runtime errors in the title
+  window.__errors = [];
+  addEventListener('error', (e) => { window.__errors.push(e.message); document.title = `ERR ${e.message}`; });
+  addEventListener('unhandledrejection', (e) => { window.__errors.push(String(e.reason)); document.title = `ERR ${e.reason}`; });
+}
+const SPEEDS = [1, 2, 4, 6, 10, 15, 25, 40, Infinity];
+
+async function progress(pct, text) {
+  $('loaderBar').style.width = `${pct}%`;
+  $('loaderText').textContent = text;
+  await nextFrame();
+}
+
+class App {
+  async init() {
+    await progress(10, 'Creating renderer…');
+    const renderer = this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+    renderer.setSize(innerWidth, innerHeight);
+    renderer.shadowMap.enabled = true;
+    renderer.localClippingEnabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+    $('viewport').appendChild(renderer.domElement);
+    this.labels = new CSS2DRenderer();
+    this.labels.setSize(innerWidth, innerHeight);
+    Object.assign(this.labels.domElement.style, { position: 'absolute', top: '0', left: '0', pointerEvents: 'none' });
+    $('viewport').appendChild(this.labels.domElement);
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.25, 3500);
+    this.graph = new CampusGraph();
+
+    await progress(25, 'Painting procedural textures (sandstone, brick, terracotta)…');
+    this.textures = createTextures(renderer.capabilities.getMaxAnisotropy());
+    await progress(40, 'Raising the sky, sun and moon…');
+    this.env = new Environment(renderer, this.scene);
+    await progress(55, 'Building the Main Building, Talpur House, IT Tower, Auditorium…');
+    this.campus = buildCampus(this.scene, this.graph, this.textures);
+    this.env.onChange((s) => { this.campus.applyLighting(s); this.campus.setWetness(s.rain); if (this.bloom) this.bloom.threshold = 1.0 - 0.28 * s.night; });
+    await progress(75, 'Laying out the state-space graph…');
+    this.overlay = new GraphOverlay(this.scene, this.graph, this.textures);
+    this.character = new CharacterController(this.scene, this.graph, this.campus);
+    this.rig = new CameraRig(this.camera, renderer.domElement, this.character);
+    this._buildingLabels();
+    this.labelElements = this.labels.domElement;
+
+    await progress(88, 'Post-processing…');
+    this.composer = new EffectComposer(renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.55, 0.45, 1.0);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new OutputPass());
+    this.fx = true;
+
+    this.ui = new UI(this.graph);
+    this.tree = new SearchTreeView($('treeCanvas'), $('treeTip'), this.graph);
+    this.assistant = new SmartAssistant(this.graph);
+    this.state = { start: 'GATE', goal: 'IT_201', algo: 'astar', speed: 3, events: new Set(), avoidStairs: false, autoWalk: true, voice: false, labelsOn: true, xray: false };
+    this.runner = null;
+    this.lastResult = null;
+    this.pendingChat = null;
+    this.manualStartDirty = false;
+    this.mouse = { x: 0, y: 0, moved: false, down: null };
+    this.raycaster = new THREE.Raycaster();
+    this.cutawayRay = new THREE.Ray();
+    this.cutawayHead = new THREE.Vector3();
+    this.cutawayHit = new THREE.Vector3();
+
+    this.view = mountNavigator(this, SPEEDS);
+    this._bindUI();
+    this._bindPointer();
+    this._bindKeys();
+    this.ui.populateSelects();
+    this.ui.renderEvents(this.state.events, (id) => this.toggleEvent(id));
+    this.ui.algoInfo('astar');
+    this.setStart('GATE', true);
+    this.setGoal('IT_201');
+    this.env.setTimeOfDay(params.get('tod') || 'day', true);
+    this._setupCompactLayout();
+    this.campus.applyLighting(this.env.state);
+    this._onResize();
+    addEventListener('resize', () => this._onResize());
+
+    await progress(100, 'Ready');
+    $('loader').classList.add('done');
+    if (params.has('test')) $('loader').style.display = 'none';
+    else setTimeout(() => { $('loader').style.display = 'none'; }, 800);
+    window.__SMIU_READY = true;
+    this.clock = new THREE.Clock();
+    renderer.setAnimationLoop(() => this._frame());
+    this.ui.chat('bot', `👋 Welcome to the <b>SMIU 3D Campus Navigator</b>. Choose S₀ and S<sub>G</sub> and press <b>▶ Run Search</b>, click any glowing node or building, or ask me — e.g. “Take me to my AI Lab in IT-201”.`);
+    this._autotest();
+  }
+
+  /* ================================================================ setup */
+  _buildingLabels() {
+    const spots = { MB: [0, 37, -27, 'MAIN BUILDING · 1880s'], TH: [62, 17.5, -27, 'TALPUR HOUSE'], IT: [-66, 31, -52, 'IT TOWER'], AUX: [-68, 20, 46, 'AUDITORIUM & LIBRARY'], CAF: [-56, 8, 0, 'CAFETERIA'] };
+    this.bLabels = [];
+    for (const [id, [x, y, z, text]] of Object.entries(spots)) {
+      const el = document.createElement('div');
+      el.className = 'building-label';
+      el.textContent = text;
+      const o = new CSS2DObject(el);
+      o.position.set(x, y, z);
+      o.userData.id = id;
+      this.scene.add(o);
+      this.bLabels.push(o);
+    }
+  }
+
+  _onResize() {
+    const w = innerWidth, h = innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+    this.labels.setSize(w, h);
+    this.composer.setSize(w, h);
+    const scale = Math.min(1, 960 / Math.max(w, h));
+    this.bloom.setSize(Math.max(1, w * scale), Math.max(1, h * scale));
+    this.overlay.resize(h * this.renderer.getPixelRatio(), this.camera.fov);
+  }
+
+  /* ============================================================ selection */
+  _updateStartSelection(id) {
+    this.state.start = id;
+    this.ui.ensureOption($('startSel'), id);
+    $('startSel').value = id;
+    this.overlay.setStartGoal(this.state.start, this.state.goal);
+    this.manualStartDirty = false;
+  }
+
+  setStart(id, teleport = true) {
+    this._updateStartSelection(id);
+    if (teleport) {
+      this.character.stop();
+      this.character.teleportToNode(id);
+    }
+    this._invalidate();
+  }
+
+  setGoal(id) {
+    this.state.goal = id;
+    this.ui.ensureOption($('goalSel'), id);
+    $('goalSel').value = id;
+    this.overlay.setStartGoal(this.state.start, this.state.goal);
+    this._invalidate();
+  }
+
+  setAlgo(key) {
+    this.state.algo = key;
+    this.view.selectedAlgorithm = key;
+    this.ui.algoInfo(key);
+    this._invalidate();
+  }
+
+  _invalidate() {
+    this.runner = null;
+    this.lastResult = null;
+    this.pendingChat = null;
+    this._pendingGhosts = null;
+    this.view.route = { status: 'idle' };
+    this.overlay.resetSearch();
+    this.overlay.setGhostPaths([]);
+    this.tree.reset();
+    this.ui.telemetry('Idle', null);
+    this.ui.formalism({ start: this.state.start, goal: this.state.goal, algoKey: this.state.algo, step: null });
+    this.ui.frontierList(null);
+  }
+
+  /* =============================================================== search */
+  problem() { return new SearchProblem(this.graph, this.state.start, this.state.goal); }
+
+  startSearch({ instant = false, autoWalk = this.state.autoWalk, chat = null } = {}) {
+    if (this.manualStartDirty || this.character.isWalking) {
+      this._updateStartSelection(this.character.nearestNode());
+    }
+    this.character.stop();
+    this._invalidate();
+    const algo = this.state.algo;
+    this.runner = { algo, gen: ALGORITHMS[algo].fn(this.problem()), playing: true, acc: 0, done: false, step: null, autoWalk, instant };
+    this.pendingChat = chat;
+    this.view.route = { status: 'searching' };
+    this.ui.telemetry(`Running ${ALGORITHMS[algo].short}…`, null);
+    if (instant) this._drain();
+    else this.stepOnce();
+  }
+
+  stepOnce() {
+    const R = this.runner;
+    if (!R || R.done) return;
+    const r = R.gen.next();
+    if (r.done) { this._finish(r.value); return; }
+    const step = r.value;
+    R.step = step;
+    this.overlay.applyStep(step);
+    this.tree.update(step);
+    this.ui.telemetry(step.type === 'goal' ? 'Goal reached' : `${ALGORITHMS[R.algo].short} · step ${step.step}`, step);
+    this.ui.formalism({ start: this.state.start, goal: this.state.goal, algoKey: R.algo, step });
+    this.ui.frontierList(step);
+  }
+
+  _drain() {
+    const R = this.runner;
+    while (R && !R.done && this.runner === R) this.stepOnce();
+  }
+
+  _finish(result) {
+    const R = this.runner;
+    R.done = true;
+    R.playing = false;
+    this.lastResult = result;
+    const endpoints = { start: this.graph.node(result.start).name, goal: this.graph.node(result.goal).name };
+    const prob = this.problem();
+    const bench = benchmarkSearch(R.algo, prob);
+    const optimal = runSearch('ucs', prob);
+    this.ui.addBench([this._benchRow(R.algo, result, bench.avgMs, optimal.cost)]);
+    if (!result.success) {
+      this.view.route = { status: 'blocked', ...endpoints };
+      this.ui.telemetry('No path', R.step);
+      this.ui.chat('bot', `⛔ <b>${ALGORITHMS[R.algo].name}</b> exhausted the frontier — no route from ${this.graph.node(this.state.start).name} to ${this.graph.node(this.state.goal).name} under the current conditions.`);
+      return;
+    }
+    const dir = this.assistant.buildDirections(result.path);
+    this.view.route = {
+      status: 'ready', ...endpoints, steps: dir.steps.map(({ icon, text }) => ({ icon, text: text.replace(/<\/?b>/g, '') })),
+      distance: Math.round(dir.distance),
+      minutes: dir.minutes, stepFree: this.state.avoidStairs,
+    };
+    const A = ALGORITHMS[R.algo];
+    const opt = Math.abs(result.cost - optimal.cost) < 1e-6;
+    const summary = `🧭 <b>${A.name}</b>: ${this.graph.node(result.start).name} → <b>${this.graph.node(result.goal).name}</b><br>` +
+      `Cost <b>${result.cost.toFixed(1)} m</b> · ${result.hops} moves · ≈ ${dir.minutes} min walk · expanded ${result.metrics.expanded} nodes · ` +
+      `${opt ? '<span class="ok">optimal ✔</span>' : `<span class="bad">${((result.cost / optimal.cost - 1) * 100).toFixed(1)}% above optimal</span>`}`;
+    const list = `<ol>${dir.steps.map((s) => `<li>${s.icon} ${s.text}</li>`).join('')}</ol>`;
+    this.ui.chat('bot', (this.pendingChat ? `${this.pendingChat}<br>` : '') + summary + list);
+    if (this.state.voice) this.assistant.speak(`Route found using ${A.name}. About ${dir.minutes} minutes. ${dir.steps.slice(0, 3).map((s) => s.text).join(' ')}`);
+    this.pendingChat = null;
+    if (R.autoWalk) this.walk();
+  }
+
+  _benchRow(algo, res, ms, optimalCost) {
+    const cond = [...this.state.events].map((e) => EVENTS[e].name).concat(this.state.avoidStairs ? ['avoid stairs'] : []).join(', ');
+    return {
+      algo, start: res.start, goal: res.goal, conditions: cond, success: res.success,
+      expanded: res.metrics.expanded, generated: res.metrics.generated, maxFrontier: res.metrics.maxFrontier,
+      cost: res.success ? res.cost : Infinity, hops: res.hops, ms, path: res.path,
+      optimal: res.success && Math.abs(res.cost - optimalCost) < 1e-6, optimalCost,
+    };
+  }
+
+  /** Run several algorithms headlessly, fill the benchmark and draw ghost paths. */
+  compare(algos = ALGORITHM_ORDER, animateFirst = true) {
+    const prob = this.problem();
+    const optimal = runSearch('ucs', prob);
+    const rows = algos.map((k) => { const b = benchmarkSearch(k, prob); return this._benchRow(k, b.result, b.avgMs, optimal.cost); });
+    this.ui.addBench(rows);
+    document.querySelector('[data-tab="tabBench"]').click();
+    const table = rows.map((r) => `${ALGORITHMS[r.algo].short}: ${r.expanded} expanded, ${Number.isFinite(r.cost) ? r.cost.toFixed(1) : '∞'} m${r.optimal ? ' ✔' : ''}`).join('<br>');
+    this.ui.chat('bot', `📊 Compared ${algos.map((k) => ALGORITHMS[k].short).join(' vs ')} to <b>${this.graph.node(this.state.goal).name}</b>:<br>${table}`);
+    if (animateFirst) {
+      this.setAlgo(algos[0]);
+      this.startSearch({ autoWalk: false });
+    }
+    this._pendingGhosts = rows.filter((r) => r.success).map((r) => ({ path: r.path, color: ALGORITHMS[r.algo].color }));
+  }
+
+  walk() {
+    if (!this.lastResult?.success) { this.ui.toast('Run a search first'); return; }
+    if (this.character.isWalking) return;
+    if (this.lastResult.start !== this.state.start || this.manualStartDirty) {
+      if (!this.manualStartDirty && this.state.start === this.state.goal) {
+        this.ui.toast('You are already at the destination');
+        return;
+      }
+      this.startSearch({ instant: true, autoWalk: true });
+      return;
+    }
+    const path = this.lastResult.path;
+    this.ui.telemetry(`Walking → ${this.graph.node(path[path.length - 1]).short}`, this.runner?.step);
+    this.character.followPath(path, {
+      onNode: (id) => { $('tStatus').textContent = `Passing ${this.graph.node(id).short}`; },
+      onArrive: (id) => {
+        $('tStatus').textContent = `Arrived: ${this.graph.node(id).short}`;
+        this.ui.toast(`🎯 Arrived at <b>${this.graph.node(id).name}</b>`);
+        this._updateStartSelection(id);
+      },
+    });
+  }
+
+  /* =============================================================== events */
+  toggleEvent(id, force) {
+    const on = force ?? !this.state.events.has(id);
+    if (on) this.state.events.add(id); else this.state.events.delete(id);
+    this._applyConditions();
+    if (id === 'rain') this.env.setRain(on);
+    if (EVENTS[id].crowd) this.campus.crowd.setActive(id, on);
+    this.ui.toast(`${EVENTS[id].icon} ${EVENTS[id].name}: <b>${on ? 'ON' : 'OFF'}</b>`);
+    this._replan(`${EVENTS[id].icon} ${EVENTS[id].name} ${on ? 'started' : 'ended'} — edge costs changed.`);
+  }
+
+  _applyConditions() {
+    this.graph.setConditions({ activeEvents: this.state.events, avoidStairs: this.state.avoidStairs });
+    this.ui.renderEvents(this.state.events, (id) => this.toggleEvent(id));
+    this.overlay.refreshEdgeHeat();
+  }
+
+  /** Live re-planning after edge weights change. */
+  _replan(reason) {
+    if (!this.runner && !this.lastResult) { this._invalidate(); return; }
+    const old = this.lastResult;
+    const oldCost = old?.success ? old.path.slice(1).reduce((c, s, i) => c + this.graph.edgeCost(this.graph.findEdge(old.path[i], s), old.path[i], s), 0) : null;
+    if (this.character.isWalking) this.setStart(this.character.nearestNode(), false);
+    const chat = `🔁 ${reason} ${oldCost === null ? '' : `Old route cost: ${Number.isFinite(oldCost) ? oldCost.toFixed(1) + ' m' : 'blocked'}. `}Re-planning with ${ALGORITHMS[this.state.algo].short}.`;
+    this.overlay.setStartGoal(this.state.start, this.state.goal);
+    this.startSearch({ chat, autoWalk: this.state.autoWalk });
+  }
+
+  /* ============================================================ assistant */
+  async ask(text) {
+    if (!text.trim()) return;
+    this.ui.chat('user', text.replace(/</g, '&lt;'));
+    const it = this.assistant.parse(text);
+    const G = this.graph;
+    switch (it.type) {
+      case 'help': this.ui.chat('bot', this.assistant.helpText()); return;
+      case 'time': this.setTimeOfDay(it.mode); this.ui.chat('bot', `Switching to ${it.mode === 'golden' ? 'golden hour' : it.mode} lighting.`); return;
+      case 'event': this.toggleEvent(it.event, it.on); return;
+      case 'reset': this.reset(); this.ui.chat('bot', 'Search cleared.'); return;
+      case 'stop': this.character.stop(); if (this.runner) this.runner.playing = false; this.ui.chat('bot', 'Stopped.'); return;
+      case 'whereami': {
+        const n = G.node(this.character.nearestNode());
+        const d = this.assistant.describe(n.id);
+        this.ui.chat('bot', `📍 You are near <b>${d.title}</b> (${d.where}). ${d.info}`);
+        return;
+      }
+      case 'algorithm': this.setAlgo(it.algorithms[0]); this.ui.chat('bot', `Algorithm set to <b>${ALGORITHMS[it.algorithms[0]].name}</b>.`); return;
+      default: break;
+    }
+    if (!it.goal) {
+      this.ui.chat('bot', `I couldn't find a campus location in that. ${this.assistant.helpText()}`);
+      return;
+    }
+    if (it.avoidStairs && !this.state.avoidStairs) {
+      this.state.avoidStairs = it.avoidStairs;
+      this.view.stepFree = it.avoidStairs;
+      this._applyConditions();
+    }
+    const start = it.start || this.character.nearestNode();
+    if (it.start) this.setStart(it.start, true); else this._updateStartSelection(start);
+    this.setGoal(it.goal);
+    const d = this.assistant.describe(it.goal);
+    if (it.type === 'benchmark') { this.compare(ALGORITHM_ORDER); return; }
+    if (it.type === 'compare') { this.compare(it.algorithms); return; }
+    if (it.algorithms.length) this.setAlgo(it.algorithms[0]);
+    const intro = it.type === 'where'
+      ? `📍 <b>${d.title}</b> is in the ${d.where}. ${d.info}<br>Planning a route from ${G.node(start).name}…`
+      : `On it — routing from <b>${G.node(start).name}</b> to <b>${d.title}</b> with ${ALGORITHMS[this.state.algo].short}${this.state.avoidStairs ? ', avoiding stairs' : ''}.`;
+    if (it.type === 'where') this.rig.focusOn(new THREE.Vector3(G.node(it.goal).x, 0, G.node(it.goal).z), 110);
+    this.startSearch({ chat: intro });
+  }
+
+  /* ============================================================== misc UI */
+  setTimeOfDay(mode) {
+    this.env.setTimeOfDay(mode);
+    document.querySelectorAll('#todSeg button').forEach((b) => b.classList.toggle('active', b.dataset.tod === mode));
+  }
+
+  setCamera(mode) {
+    this.rig.setMode(mode);
+    document.querySelectorAll('#camSeg button').forEach((b) => b.classList.toggle('active', b.dataset.cam === mode));
+  }
+
+  reset() {
+    this.character.stop();
+    this._invalidate();
+  }
+
+  _setPanelCollapsed(id, collapsed) {
+    const panel = $(id);
+    panel.classList.toggle('collapsed', collapsed);
+    document.body.classList.toggle(id === 'leftPanel' ? 'left-collapsed' : 'right-collapsed', collapsed);
+    panel.querySelector('.collapse').setAttribute('aria-expanded', String(!collapsed));
+    if (!collapsed && matchMedia('(max-width: 700px)').matches) {
+      this._setPanelCollapsed(id === 'leftPanel' ? 'rightDrawer' : 'leftPanel', true);
+    }
+  }
+
+  _setupCompactLayout() {
+    const compact = matchMedia('(max-width: 700px)');
+    const sync = () => {
+      this._setPanelCollapsed('rightDrawer', compact.matches);
+      if (!compact.matches) this._setPanelCollapsed('leftPanel', false);
+    };
+    compact.addEventListener('change', sync);
+    sync();
+  }
+
+  _bindUI() {
+    document.querySelectorAll('#todSeg button').forEach((b) => b.addEventListener('click', () => this.setTimeOfDay(b.dataset.tod)));
+    document.querySelectorAll('#camSeg button').forEach((b) => b.addEventListener('click', () => this.setCamera(b.dataset.cam)));
+    $('tgGraph').addEventListener('click', () => this.toggleGraph());
+    $('tgLabels').addEventListener('click', () => this.cycleLabels());
+    $('tgXray').addEventListener('click', () => this.toggleXray());
+    $('tgFx').addEventListener('click', (e) => {
+      this.fx = !this.fx;
+      e.currentTarget.classList.toggle('active', this.fx);
+      this.renderer.setPixelRatio(this.fx ? Math.min(devicePixelRatio, 1.75) : 1);
+      this._onResize();
+    });
+    $('btnHelp').addEventListener('click', () => { $('helpModal').hidden = false; });
+    $('helpClose').addEventListener('click', () => { $('helpModal').hidden = true; });
+    $('helpModal').addEventListener('click', (e) => { if (e.target.id === 'helpModal') $('helpModal').hidden = true; });
+    document.querySelectorAll('.tabs button').forEach((b) => b.addEventListener('click', () => {
+      document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
+      document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === b.dataset.tab));
+      if (b.dataset.tab === 'tabTree') this.tree.resize();
+    }));
+    document.querySelectorAll('.collapse').forEach((b) => b.addEventListener('click', () => {
+      this._setPanelCollapsed(b.dataset.target, !$(b.dataset.target).classList.contains('collapsed'));
+    }));
+    $('treeFit').addEventListener('click', () => this.tree.fit());
+    $('btnRunAll').addEventListener('click', () => this.compare(ALGORITHM_ORDER, false));
+    $('btnCsv').addEventListener('click', () => this.ui.exportCSV());
+    $('btnClearBench').addEventListener('click', () => this.ui.clearBench());
+    $('chatForm').addEventListener('submit', (e) => { e.preventDefault(); const v = $('chatInput').value; $('chatInput').value = ''; this.ask(v); });
+    document.querySelectorAll('#chips button').forEach((b) => b.addEventListener('click', () => this.ask(b.textContent)));
+    $('btnVoice').addEventListener('click', (e) => {
+      this.state.voice = !this.state.voice;
+      e.currentTarget.textContent = this.state.voice ? '🔊' : '🔈';
+      e.currentTarget.classList.toggle('active', this.state.voice);
+      if (!this.state.voice && 'speechSynthesis' in window) speechSynthesis.cancel();
+    });
+    const mic = $('btnMic');
+    if (!SmartAssistant.canListen) { mic.disabled = true; mic.title = 'Speech recognition is not supported in this browser (try Chrome / Edge)'; }
+    mic.addEventListener('click', () => {
+      mic.classList.add('listening');
+      this.assistant.listen((t) => { $('chatInput').value = t; this.ask(t); }, () => mic.classList.remove('listening'));
+    });
+    $('contextMenu').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-act]');
+      if (!b) return;
+      const id = b.dataset.id;
+      if (b.dataset.act === 'start') this.setStart(id, true);
+      if (b.dataset.act === 'goal') this.setGoal(id);
+      if (b.dataset.act === 'go') { this.setStart(this.character.nearestNode(), false); this.setGoal(id); this.startSearch(); }
+      this.ui.hideMenu();
+    });
+  }
+
+  togglePause() {
+    if (!this.runner || this.runner.done) return;
+    this.runner.playing = !this.runner.playing;
+    $('btnPause').textContent = this.runner.playing ? '⏸ Pause' : '▶ Resume';
+  }
+  toggleGraph() { const v = !this.overlay.visible; this.overlay.setVisible(v); $('tgGraph').classList.toggle('active', v); }
+  cycleLabels() {
+    const enabled = this.state.labelsOn = !this.state.labelsOn;
+    this.labelElements.hidden = !enabled;
+    for (const object of this.campus.labelObjects) object.visible = enabled;
+    for (const object of this.bLabels) object.visible = enabled && this.rig.mode === 'drone';
+    this.overlay.setLabelMode(enabled ? 'smart' : 'off');
+    if (!enabled) $('hoverTip').hidden = true;
+    this.mouse.moved = true;
+    const toggle = $('tgLabels');
+    toggle.textContent = `🏷 Labels ${enabled ? 'ON' : 'OFF'}`;
+    toggle.classList.toggle('active', enabled);
+    toggle.setAttribute('aria-pressed', String(enabled));
+  }
+  toggleXray() { this.state.xray = !this.state.xray; $('tgXray').classList.toggle('active', this.state.xray); }
+
+  /* ============================================================= pointer */
+  _bindPointer() {
+    const dom = this.renderer.domElement;
+    dom.addEventListener('pointerdown', (e) => { this.mouse.down = { x: e.clientX, y: e.clientY }; this.ui.hideMenu(); });
+    dom.addEventListener('pointerup', (e) => {
+      const d = this.mouse.down;
+      this.mouse.down = null;
+      if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 5 || e.button !== 0) return;
+      this._click(e.clientX, e.clientY);
+    });
+    dom.addEventListener('pointermove', (e) => { this.mouse.x = e.clientX; this.mouse.y = e.clientY; this.mouse.moved = true; });
+    dom.addEventListener('pointerleave', () => { $('hoverTip').hidden = true; this.overlay.setHover(null); });
+  }
+
+  _ray(x, y) {
+    this.raycaster.setFromCamera(new THREE.Vector2((x / innerWidth) * 2 - 1, -(y / innerHeight) * 2 + 1), this.camera);
+    return this.raycaster;
+  }
+
+  _click(x, y) {
+    const rc = this._ray(x, y);
+    const nodeHit = this.overlay.visible ? rc.intersectObjects(this.overlay.pickables, false)[0] : null;
+    const bHit = rc.intersectObjects(this.campus.pickables, false).find((hit) => {
+      const object = hit.object;
+      const material = Array.isArray(object.material) ? object.material[hit.face?.materialIndex ?? 0] : object.material;
+      if (!object.visible || (material?.transparent && material.opacity <= 0.05)) return false;
+      return !material?.clippingPlanes?.some((plane) => plane.distanceToPoint(hit.point) < 0);
+    });
+    const G = this.graph;
+    if (nodeHit && (!bHit || nodeHit.distance < bHit.distance + 6)) {
+      const id = this.overlay.nodeIdFromHit(nodeHit);
+      const n = G.node(id);
+      const d = this.assistant.describe(id);
+      this.ui.contextMenu(x, y, `<h4>${n.name}</h4><div class="sub">${d.where} · (${n.x}, ${n.y}, ${n.z})</div>${d.info ? `<p>${d.info}</p>` : ''}
+        <div class="acts"><button data-act="start" data-id="${id}">🚩 Set S₀</button><button data-act="goal" data-id="${id}">🎯 Set S<sub>G</sub></button><button class="go" data-act="go" data-id="${id}">🚶 Navigate here</button></div>`);
+      return;
+    }
+    if (bHit) {
+      const b = BUILDINGS[bHit.object.userData.buildingId];
+      const rooms = G.nodeList.filter((n) => n.building === b.id && (n.key || n.kind === 'entrance'));
+      this.ui.contextMenu(x, y, `<h4>${b.name}</h4><div class="sub">${b.subtitle}</div><p>${b.info}</p>` +
+        rooms.map((n) => `<div class="room"><span>${n.short}${n.floor ? ` · ${floorName(n.floor)}` : ''}</span><button data-act="start" data-id="${n.id}">S₀</button><button data-act="goal" data-id="${n.id}">S<sub>G</sub></button><button class="go" data-act="go" data-id="${n.id}">Go</button></div>`).join(''));
+    }
+  }
+
+  _hover() {
+    if (!this.mouse.moved || this.mouse.down) return;
+    this.mouse.moved = false;
+    if (!this.overlay.visible) return;
+    const hit = this._ray(this.mouse.x, this.mouse.y).intersectObjects(this.overlay.pickables, false)[0];
+    const id = this.overlay.nodeIdFromHit(hit);
+    this.overlay.setHover(id);
+    const tip = $('hoverTip');
+    this.renderer.domElement.style.cursor = id ? 'pointer' : '';
+    if (!id || !this.state.labelsOn) { tip.hidden = true; return; }
+    const n = this.graph.node(id), inf = this.overlay.info.get(id);
+    tip.hidden = false;
+    tip.innerHTML = `<b>${n.name}</b>${n.building ? `<br>${BUILDINGS[n.building].name} · ${floorName(n.floor)}` : ''}${inf ? `<br>g ${inf.g.toFixed(1)} · h ${inf.h.toFixed(1)} · f ${inf.f.toFixed(1)}` : `<br>h(n) = ${this.graph.dist(id, this.state.goal).toFixed(1)}`}`;
+    tip.style.left = `${this.mouse.x + 14}px`;
+    tip.style.top = `${this.mouse.y + 14}px`;
+  }
+
+  /* ============================================================ keyboard */
+  _bindKeys() {
+    this.keys = new Set();
+    addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') {
+        if (e.key === 'Escape') e.target.blur();
+        return;
+      }
+      const k = e.key.toLowerCase();
+      this.keys.add(k);
+      if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
+      if (e.repeat) return;
+      if (k === '1') this.setCamera('third');
+      if (k === '2') this.setCamera('drone');
+      if (k === '3' || k === 'v') this.setCamera('first');
+      if (k === ' ') this.togglePause();
+      if (k === 'n') $('btnStep').click();
+      if (k === 'r') this.reset();
+      if (k === 'g') this.toggleGraph();
+      if (k === 'l') this.cycleLabels();
+      if (k === 'x') this.toggleXray();
+      if (k === 't') { const o = ['day', 'golden', 'night']; this.setTimeOfDay(o[(o.indexOf(this.env.mode) + 1) % 3]); }
+      if (k === 'h') $('helpModal').hidden = !$('helpModal').hidden;
+      if (k === 'enter') { e.preventDefault(); $('chatInput').focus(); }
+      if (k === 'escape') { this.ui.hideMenu(); $('helpModal').hidden = true; }
+    });
+    addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
+    addEventListener('blur', () => this.keys.clear());
+  }
+
+  _manualInput() {
+    const K = this.keys;
+    const f = (K.has('w') || K.has('arrowup') ? 1 : 0) - (K.has('s') || K.has('arrowdown') ? 1 : 0);
+    const r = (K.has('d') || K.has('arrowright') ? 1 : 0) - (K.has('a') || K.has('arrowleft') ? 1 : 0);
+    if ((f || r) && this.character.isWalking) this.character.stop();
+    this.character.setManualInput(f, r, K.has('shift'));
+    if ((f || r) && this.rig.mode === 'drone' && !this._hintedCam) { this._hintedCam = true; this.ui.toast('Tip: press <kbd>1</kbd> for the third-person camera'); }
+    return Boolean(f || r);
+  }
+
+  /* ============================================================== frame */
+  _frame() {
+    const dt = Math.min(0.1, this.clock.getDelta());
+    const t = this.clock.elapsedTime;
+    // search playback
+    const R = this.runner;
+    if (R && R.playing && !R.done) {
+      const sps = SPEEDS[this.state.speed];
+      if (!Number.isFinite(sps)) this._drain();
+      else {
+        R.acc += dt;
+        let guard = 0;
+        while (R.acc >= 1 / sps && !R.done && guard++ < 10) { R.acc -= 1 / sps; this.stepOnce(); }
+      }
+    }
+    if (this._pendingGhosts && (!this.runner || this.runner.done)) { this.overlay.setGhostPaths(this._pendingGhosts); this._pendingGhosts = null; }
+    const steering = this._manualInput();
+    this.character.update(dt, this.rig.yaw);
+    if (steering && this.character.speedNow > 0.05) this.manualStartDirty = true;
+    this.rig.update(dt);
+    this._fadeOccluders();
+    this.env.update(dt, this.camera);
+    this.campus.update(dt, t, this.camera);
+    this.overlay.update(dt, t, this.camera);
+    for (const o of this.bLabels) o.visible = this.rig.mode === 'drone' && this.state.labelsOn;
+    this._hover();
+    if (this.fx) this.composer.render(); else this.renderer.render(this.scene, this.camera);
+    if (this.state.labelsOn) this.labels.render(this.scene, this.camera);
+  }
+
+  /** Buildings between the camera and the avatar (or containing it) turn see-through. */
+  _fadeOccluders() {
+    const c = this.character.position, cam = this.camera.position;
+    const head = this.cutawayHead.copy(c);
+    head.y += 1.2;
+    const ray = this.cutawayRay;
+    ray.origin.copy(cam);
+    ray.direction.subVectors(head, cam).normalize();
+    const dist = cam.distanceTo(head);
+    for (const [id, rec] of this.campus.buildings) {
+      const building = BUILDINGS[id];
+      const entry = this.graph.node(building.entryNode);
+      const footprint = building.footprint;
+      const inside = c.x > footprint.x0 && c.x < footprint.x1 && c.z > footprint.z0 && c.z < footprint.z1;
+      const atEntrance = Math.hypot(c.x - entry.x, c.y - entry.y, c.z - entry.z) <= 3;
+      const ceiling = inside || atEntrance
+        ? Math.max(building.baseY, c.y) + Math.min(3.1, building.floorH - 0.4)
+        : Infinity;
+      let f = 1;
+      if (this.state.xray) f = 0.22;
+      else if (inside || atEntrance || this.rig.mode !== 'drone') {
+        const hit = ray.intersectBox(rec.box, this.cutawayHit);
+        if (hit && !rec.box.containsPoint(cam) && cam.distanceTo(hit) < dist - 0.2) f = 0.18;
+      }
+      this.campus.setFadeTarget(id, f, ceiling);
+    }
+  }
+
+  /* ==================================================== automation hooks */
+  _autotest() {
+    // e.g. index.html?algo=bfs&start=GATE&goal=LIBRARY&autorun=1&speed=8&cam=third&tod=night&events=rain
+    if (params.get('events')) params.get('events').split(',').forEach((e) => EVENTS[e] && this.toggleEvent(e, true));
+    if (params.get('start')) this.setStart(params.get('start'), true);
+    if (params.get('goal')) this.setGoal(params.get('goal'));
+    if (params.get('algo')) this.setAlgo(params.get('algo'));
+    if (params.get('speed')) { $('speed').value = params.get('speed'); $('speed').dispatchEvent(new Event('input')); }
+    if (params.get('cam')) this.setCamera(params.get('cam'));
+    if (params.get('ask')) this.ask(params.get('ask'));
+    else if (params.get('autorun')) this.startSearch({ instant: params.get('speed') === '8' });
+    if (params.get('walkto')) { this.lastResult && this.walk(); }
+    if (params.get('tab')) document.querySelector(`[data-tab="${params.get('tab')}"]`)?.click();
+    if (params.has('test')) setTimeout(() => { if (!window.__errors.length) document.title = `OK frames`; }, 3000);
+  }
+}
+
+const app = new App();
+window.app = app;
+app.init().catch((err) => {
+  console.error(err);
+  window.__smiuFail(`<b>Initialisation failed:</b><br><code>${String(err.message || err).replace(/</g, '&lt;')}</code><br>WebGL 2 capable browser required (Chrome, Edge, Firefox).`);
+});
