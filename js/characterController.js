@@ -8,6 +8,8 @@
  */
 import * as THREE from 'three';
 import { BUILDINGS, stairTreadCount } from './campusData.js';
+import { StudentAvatar } from './studentAvatar.js';
+export { StudentAvatar } from './studentAvatar.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const UP = new THREE.Vector3(0, 1, 0);
@@ -27,76 +29,7 @@ function routePoint(p, edge, graph, previous, node = null, index = null) {
   const treads = type === 'stairs'
     ? stairTreadCount(previous, p, BUILDINGS[graph.node(edge.a).building].floorH)
     : 0;
-  return { p: new THREE.Vector3(p.x, p.y, p.z), type, treads, node, idx: index };
-}
-
-/* ========================================================================= */
-/* Avatar                                                                     */
-/* ========================================================================= */
-export class StudentAvatar {
-  constructor() {
-    const S = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.75, flatShading: true });
-    const skin = S(0xc68642), shirt = S(0x1e88e5), pants = S(0x263238), shoe = S(0x111111), hair = S(0x1b1410), bag = S(0xd84315), lanyard = S(0x00c853);
-    const box = (w, h, d, m, y = 0) => { const g = new THREE.BoxGeometry(w, h, d); g.translate(0, y, 0); const me = new THREE.Mesh(g, m); me.castShadow = true; return me; };
-    this.root = new THREE.Group();
-    this.body = new THREE.Group();               // bobbing / leaning part
-    this.root.add(this.body);
-    this.hips = new THREE.Group(); this.hips.position.y = 0.95; this.body.add(this.hips);
-    this.torso = new THREE.Group(); this.hips.add(this.torso);
-    this.torso.add(box(0.46, 0.6, 0.26, shirt, 0.33));
-    this.torso.add(box(0.36, 0.42, 0.18, bag, 0.36).translateZ(-0.22));        // backpack
-    const card = box(0.08, 0.11, 0.02, lanyard, 0.22); card.position.z = 0.14; this.torso.add(card);
-    this.neck = new THREE.Group(); this.neck.position.y = 0.66; this.torso.add(this.neck);
-    const head = new THREE.Mesh(new THREE.IcosahedronGeometry(0.15, 1), skin); head.position.y = 0.14; head.castShadow = true;
-    const hairM = new THREE.Mesh(new THREE.SphereGeometry(0.158, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55), hair); hairM.position.y = 0.16;
-    this.neck.add(head, hairM);
-    const limb = (parent, x, y, len, w, m, m2) => {
-      const upper = new THREE.Group(); upper.position.set(x, y, 0); parent.add(upper);
-      upper.add(box(w, len, w, m, -len / 2));
-      const lower = new THREE.Group(); lower.position.y = -len; upper.add(lower);
-      lower.add(box(w * 0.9, len, w * 0.9, m2 || m, -len / 2));
-      return { upper, lower };
-    };
-    this.armL = limb(this.torso, 0.29, 0.6, 0.29, 0.11, shirt, skin);
-    this.armR = limb(this.torso, -0.29, 0.6, 0.29, 0.11, shirt, skin);
-    this.legL = limb(this.hips, 0.12, 0, 0.45, 0.15, pants);
-    this.legR = limb(this.hips, -0.12, 0, 0.45, 0.15, pants);
-    for (const leg of [this.legL, this.legR]) { const f = box(0.16, 0.08, 0.28, shoe, -0.47); f.position.z = 0.06; leg.lower.add(f); }
-    this.phase = 0;
-    this.walk = 0; this.run = 0; this.climb = 0;
-    this.t = 0;
-  }
-
-  /** speed in m/s (actual ground speed), climb = vertical factor 0..1 */
-  animate(dt, speed, { running = false, climbing = 0 } = {}) {
-    this.t += dt;
-    const moving = speed > 0.05 ? 1 : 0;
-    this.walk += (moving - this.walk) * damp(8, dt);
-    this.run += ((moving && running ? 1 : 0) - this.run) * damp(5, dt);
-    this.climb += (climbing - this.climb) * damp(6, dt);
-    const stride = 1.2 + this.run * 0.9;
-    this.phase += (speed / (climbing ? 0.76 : stride)) * Math.PI * 2 * dt;
-    const s = Math.sin(this.phase), c = Math.cos(this.phase);
-    const amp = (0.55 + this.run * 0.35) * this.walk;
-    const knee = 0.5 + this.run * 0.5 + this.climb * 0.6;
-    this.legL.upper.rotation.x = s * amp - this.climb * 0.3 * this.walk;
-    this.legR.upper.rotation.x = -s * amp - this.climb * 0.3 * this.walk;
-    this.legL.lower.rotation.x = Math.max(0, -c) * knee * this.walk;
-    this.legR.lower.rotation.x = Math.max(0, c) * knee * this.walk;
-    const idle = 1 - this.walk;
-    const breath = Math.sin(this.t * 1.8) * 0.02 * idle;
-    this.armL.upper.rotation.x = -s * amp * 0.9 + breath;
-    this.armR.upper.rotation.x = s * amp * 0.9 + breath;
-    this.armL.upper.rotation.z = 0.12 + idle * 0.04;
-    this.armR.upper.rotation.z = -0.12 - idle * 0.04;
-    this.armL.lower.rotation.x = -(0.25 + this.run * 0.9) * this.walk - 0.1;
-    this.armR.lower.rotation.x = -(0.25 + this.run * 0.9) * this.walk - 0.1;
-    this.body.position.y = Math.abs(c) * 0.05 * this.walk * (1 + this.run) + breath;
-    this.torso.rotation.x = this.run * 0.22 + this.climb * 0.12;
-    this.torso.rotation.y = s * 0.08 * this.walk;
-    this.neck.rotation.y = Math.sin(this.t * 0.45) * 0.35 * idle;
-    this.neck.rotation.x = -this.torso.rotation.x * 0.6;
-  }
+  return { p: new THREE.Vector3(p.x, p.y, p.z), edge, type, treads, node, idx: index };
 }
 
 /* ========================================================================= */
@@ -123,16 +56,13 @@ export class CharacterController {
     this.speedNow = 0;
     this.onElevator = false;
     this.radius = 0.35;
-    // marker ring under the avatar
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.6, 32), new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.7, depthWrite: false }));
-    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04;
-    this.object.add(ring);
+
   }
 
   get headPosition() { return this.position.clone().add(new THREE.Vector3(0, 1.62, 0)); }
   get forward() { return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw)); }
   get isWalking() { return !!this.route; }
-  get isIndoor() { return this.position.y > 0.25 || this._insideFootprint(this.position.x, this.position.z); }
+  get isIndoor() { return this._insideFootprint(this.position.x, this.position.z); }
 
   teleportToNode(id) {
     const n = this.graph.node(id);
@@ -142,6 +72,14 @@ export class CharacterController {
     this.onElevator = false;
     this.position.set(n.x, n.y, n.z);
     this.currentNode = id;
+    const connection = this.graph.neighbors(id).find(({ edge }) => edge.type !== 'elevator');
+    const forward = connection && this.graph.edgePolyline(connection.edge, id)
+      .find((point) => Math.hypot(point.x - n.x, point.z - n.z) > 0.15);
+    if (forward) {
+      this.yaw = Math.atan2(forward.x - n.x, forward.z - n.z);
+      this.quat.setFromAxisAngle(UP, this.yaw);
+      this.object.quaternion.copy(this.quat);
+    }
   }
 
   /** Nearest graph node to the avatar (used as S0 when "start from my position"). */
@@ -149,7 +87,11 @@ export class CharacterController {
     const p = this.position;
     const segment = this.route?.pts[this.route.seg];
     const landing = this.liftLanding?.stop ?? (segment?.type === 'elevator' ? segment.node : null);
-    const node = landing ? this.graph.node(landing) : this.graph.nearestNode(p.x, p.y, p.z);
+    const edge = segment?.edge ?? this._walkableSurface(p.x, p.z)?.edge;
+    // The closest point across a wall may be unrelated to the lane underfoot.
+    const lane = edge && [this.graph.node(edge.a), this.graph.node(edge.b)];
+    const node = landing ? this.graph.node(landing)
+      : this.graph.nearestNode(p.x, p.y, p.z, (candidate) => !lane || lane.includes(candidate));
     if (node.kind === 'elevator' && this.graph.activeEvents.has('elevatorOutage')) {
       const exit = this.graph.adj.get(node.id).find(({ edge }) => edge.type === 'elevator_door');
       if (exit) return exit.to;
@@ -289,7 +231,7 @@ export class CharacterController {
         const y = this._walkHeight(from, to, t, count);
         const heightChange = Math.abs(y - this.position.y);
         if (heightChange > MAX_STEP_CHANGE || lateral + heightChange >= distance) continue;
-        best = { x, y, z, cx, cz, stairs: Boolean(count) };
+        best = { x, y, z, cx, cz, stairs: Boolean(count), edge };
         distance = lateral + heightChange;
       }
     }
@@ -503,38 +445,56 @@ export class CameraRig {
     this.controls.maxPolarAngle = Math.PI * 0.47;
     this.controls.minDistance = 8;
     this.controls.maxDistance = 420;
-    this.controls.target.set(0, 0, -5);
-    camera.position.set(-90, 115, 140);
+    this.controls.target.set(0, 0, -7);
+    camera.position.set(-73, 84, 132);
+    this.controls.update();
     this.followAvatar = true;
-    this.orbitYaw = 0; this.orbitPitch = 0.32; this.distance = 7.5;
-    this.lookYaw = character.yaw; this.lookPitch = 0;
+    this.followYaw = character.yaw;
+    this.orbitPitch = 0.25;
+    this.distance = 6.1;
+    this.lookYaw = character.yaw;
+    this.lookPitch = 0;
     this.pullback = 0;
+    this.indoorWeight = 0;
     this.transition = null;
     this._drag = null;
     this.idleTimer = 0;
-    dom.addEventListener('pointerdown', (e) => { if (this.mode !== 'drone' && e.button === 0) this._drag = { x: e.clientX, y: e.clientY }; });
-    window.addEventListener('pointerup', () => { this._drag = null; });
-    window.addEventListener('pointermove', (e) => {
-      if (!this._drag || this.mode === 'drone') return;
+    this._occlusionRay = new THREE.Ray();
+    this._occlusionHit = new THREE.Vector3();
+    dom.addEventListener('pointerdown', (e) => {
+      if (this.mode === 'drone' || e.button !== 0 || !e.isPrimary) return;
+      this._drag = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      dom.setPointerCapture(e.pointerId);
+    });
+    const endDrag = (e) => {
+      if (e.pointerId === this._drag?.id) this._drag = null;
+    };
+    dom.addEventListener('pointerup', endDrag);
+    dom.addEventListener('pointercancel', endDrag);
+    dom.addEventListener('lostpointercapture', endDrag);
+    dom.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== this._drag?.id || this.mode === 'drone') return;
       const dx = e.clientX - this._drag.x, dy = e.clientY - this._drag.y;
-      this._drag = { x: e.clientX, y: e.clientY };
+      this._drag.x = e.clientX;
+      this._drag.y = e.clientY;
       this.idleTimer = 0;
       if (this.mode === 'third') {
-        this.orbitYaw -= dx * 0.005;
-        this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + dy * 0.004, -0.1, 1.3);
+        this.followYaw -= dx * 0.005;
+        this.orbitPitch = THREE.MathUtils.clamp(this.orbitPitch + dy * 0.004, -0.08, 1.0);
       } else {
         this.lookYaw -= dx * 0.004;
         this.lookPitch = THREE.MathUtils.clamp(this.lookPitch - dy * 0.004, -1.2, 1.2);
       }
     });
     dom.addEventListener('wheel', (e) => {
-      if (this.mode === 'third') this.distance = THREE.MathUtils.clamp(this.distance * (1 + Math.sign(e.deltaY) * 0.1), 2.5, 30);
+      if (this.mode === 'third') this.distance = THREE.MathUtils.clamp(this.distance * (1 + Math.sign(e.deltaY) * 0.12), 2.9, 12);
     }, { passive: true });
-    this.controls.enabled = true;
   }
 
   /** Yaw used for camera-relative WASD movement. */
   get yaw() {
+    if (this.mode === 'third') return this.followYaw;
+    if (this.mode === 'first') return this.lookYaw;
     const d = new THREE.Vector3();
     this.camera.getWorldDirection(d);
     return Math.atan2(d.x, d.z);
@@ -546,11 +506,20 @@ export class CameraRig {
       fromPos: this.camera.position.clone(), fromQuat: this.camera.quaternion.clone(), t: 0, dur: 1.3,
     };
     if (this.mode === 'drone') this._lastDrone = { pos: this.camera.position.clone(), target: this.controls.target.clone() };
+    const heading = this.mode === 'drone' ? this.char.yaw : this.yaw;
     this.mode = mode;
+    this._drag = null;
     this.controls.enabled = false;
     this.char.object.visible = mode !== 'first';
-    if (mode === 'third') { this.orbitYaw = 0; this.orbitPitch = 0.32; }
-    if (mode === 'first') { this.lookYaw = this.char.yaw; this.lookPitch = 0; }
+    if (mode === 'third') {
+      this.followYaw = this.char.yaw;
+      this.orbitPitch = 0.25;
+      this.indoorWeight = Number(this.char.isIndoor);
+    }
+    if (mode === 'first') {
+      this.lookYaw = heading;
+      this.lookPitch = 0;
+    }
   }
 
   /** Fly the drone camera to frame a point. */
@@ -562,29 +531,52 @@ export class CameraRig {
     this.controls.enabled = false;
   }
 
+  _clipBoom(eye, camera) {
+    const ray = this._occlusionRay;
+    ray.origin.copy(eye);
+    const length = ray.direction.subVectors(camera, eye).length();
+    if (length <= 0.45) return;
+    ray.direction.multiplyScalar(1 / length);
+    let safeLength = length;
+    for (const record of this.char.campus.buildings?.values() ?? []) {
+      const box = record.box;
+      // The current room remains readable through its cutaway walls and roof.
+      if (eye.x >= box.min.x - 0.4 && eye.x <= box.max.x + 0.4
+        && eye.z >= box.min.z - 0.4 && eye.z <= box.max.z + 0.4) continue;
+      const hit = ray.intersectBox(box, this._occlusionHit);
+      if (hit) safeLength = Math.min(safeLength, eye.distanceTo(hit) - 0.28);
+    }
+    if (safeLength < length) ray.at(Math.max(0.48, safeLength), camera);
+  }
+
   _desired() {
     const c = this.char;
     const pos = new THREE.Vector3(), look = new THREE.Vector3();
     if (this.mode === 'third') {
-      const yaw = c.yaw + Math.PI + this.orbitYaw;
-      if (c.isIndoor) {
-        const distance = 3.4 + this.pullback * 0.35;
-        pos.set(c.position.x + Math.sin(yaw) * distance, c.position.y + 4.2, c.position.z + Math.cos(yaw) * distance);
-        look.copy(c.position).y += 1.05;
-        return { pos, look };
-      }
+      const indoor = this.indoorWeight;
+      const fwd = new THREE.Vector3(Math.sin(this.followYaw), 0, Math.cos(this.followYaw));
+      const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
       const arm = this.distance + this.pullback;
-      const h = Math.cos(this.orbitPitch) * arm, v = Math.sin(this.orbitPitch) * arm;
-      const side = new THREE.Vector3(Math.cos(c.yaw), 0, -Math.sin(c.yaw)).multiplyScalar(-0.55);
-      pos.set(c.position.x + Math.sin(yaw) * h, c.position.y + 1.7 + v, c.position.z + Math.cos(yaw) * h).add(side);
-      look.copy(c.position).add(new THREE.Vector3(0, 1.45, 0)).add(c.forward.multiplyScalar(1.5)).add(side);
+      const back = THREE.MathUtils.lerp(Math.cos(this.orbitPitch) * arm, 3.25 + this.pullback * 0.28, indoor);
+      const height = THREE.MathUtils.lerp(1.36 + Math.sin(this.orbitPitch) * arm, 4.05, indoor);
+      const anchor = c.position.clone();
+      anchor.y += 1.46;
+      pos.copy(c.position).addScaledVector(fwd, -back).addScaledVector(right, 0.82 - indoor * 0.48);
+      pos.y += height;
+      look.copy(anchor).addScaledVector(fwd, 2.55 - indoor * 2);
+      look.addScaledVector(right, 0.44 - indoor * 0.32);
+      look.y -= indoor * 0.38;
+      this._clipBoom(anchor, pos);
+      pos.y = Math.max(0.55, pos.y);
     } else if (this.mode === 'first') {
-      pos.copy(c.position).add(new THREE.Vector3(0, 1.65, 0)).add(c.forward.multiplyScalar(0.15));
       const yaw = this.lookYaw;
+      pos.copy(c.position);
+      pos.y += 1.65;
       look.copy(pos).add(new THREE.Vector3(Math.sin(yaw) * Math.cos(this.lookPitch), Math.sin(this.lookPitch), Math.cos(yaw) * Math.cos(this.lookPitch)));
     } else {
-      const p = this.transition?.dronePose || this._lastDrone || { pos: new THREE.Vector3(-90, 115, 140), target: new THREE.Vector3(0, 0, -5) };
-      pos.copy(p.pos); look.copy(p.target);
+      const p = this.transition?.dronePose || this._lastDrone || { pos: new THREE.Vector3(-73, 84, 132), target: new THREE.Vector3(0, 0, -7) };
+      pos.copy(p.pos);
+      look.copy(p.target);
     }
     return { pos, look };
   }
@@ -592,16 +584,22 @@ export class CameraRig {
   update(dt) {
     const c = this.char;
     this.pullback += (Math.min(1.45, c.speedNow * 0.19) - this.pullback) * damp(3.3, dt);
-    if (this.mode === 'first' && c.isWalking && !this._drag) {
-      const turn = Math.atan2(Math.sin(c.yaw - this.lookYaw), Math.cos(c.yaw - this.lookYaw));
-      this.lookYaw += turn * damp(2.8, dt);
-    }
-    if (c.speedNow > 0.1 || c.isWalking) {
-      this.idleTimer += dt;
-      if (this.idleTimer > 1.5 && !this._drag) {
-        this.orbitYaw *= 1 - damp(1.2, dt);
-        this.lookPitch *= 1 - damp(1.5, dt);
+    this.indoorWeight += (Number(c.isIndoor) - this.indoorWeight) * damp(3.5, dt);
+    this.idleTimer += dt;
+    if (c.isWalking && !this._drag && this.idleTimer > 0.65) {
+      const viewYaw = this.yaw;
+      const turn = Math.atan2(Math.sin(c.yaw - viewYaw), Math.cos(c.yaw - viewYaw));
+      if (this.mode === 'third') this.followYaw += turn * damp(3.9, dt);
+      if (this.mode === 'first') {
+        this.lookYaw += turn * damp(2.8, dt);
+        this.lookPitch *= 1 - damp(1.2, dt);
       }
+    }
+    const targetFov = this.mode === 'drone' ? 55 : this.mode === 'first' ? 65
+      : THREE.MathUtils.lerp(55, 59, this.indoorWeight) + this.pullback * 1.35;
+    if (Math.abs(this.camera.fov - targetFov) > 0.03) {
+      this.camera.fov += (targetFov - this.camera.fov) * damp(5, dt);
+      this.camera.updateProjectionMatrix();
     }
     if (this.transition) {
       const T = this.transition;
@@ -634,10 +632,14 @@ export class CameraRig {
     }
     const { pos, look } = this._desired();
     if (this.mode === 'third') {
-      this.camera.position.lerp(pos, damp(6, dt));
-      if (this.camera.position.y < 0.6) this.camera.position.y = 0.6;
+      this.camera.position.lerp(pos, damp(7, dt));
+      this._clipBoom(c.headPosition, this.camera.position);
+      this.camera.position.y = Math.max(0.55, this.camera.position.y);
     } else {
-      this.camera.position.lerp(pos, damp(24, dt));
+      // Keep the eye attached across tight doorways while easing stair bob.
+      this.camera.position.x = pos.x;
+      this.camera.position.z = pos.z;
+      this.camera.position.y += (pos.y - this.camera.position.y) * damp(24, dt);
     }
     const rotation = new THREE.Matrix4().lookAt(this.camera.position, look, UP);
     const aim = new THREE.Quaternion().setFromRotationMatrix(rotation);

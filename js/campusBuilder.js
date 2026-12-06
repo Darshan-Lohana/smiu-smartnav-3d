@@ -46,6 +46,11 @@ function makePalette(T) {
     desk: S({ color: 0xcdb898, roughness: 0.7 }),
     marble: S({ map: T.marble, bumpMap: T.marbleBump, bumpScale: 0.022, roughnessMap: T.marbleRoughness, color: 0xede3d2, roughness: 0.4 }),
     terrazzo: S({ map: T.terrazzo, bumpMap: T.terrazzoBump, bumpScale: 0.025, roughnessMap: T.terrazzoRoughness, color: 0xe3d8c6, roughness: 0.56 }),
+    walnut: S({ color: 0x684735, roughness: 0.48 }),
+    verdigris: S({ color: 0x244d46, metalness: 0.18, roughness: 0.5 }),
+    merlot: S({ color: 0x692e43, roughness: 0.81 }),
+    acoustic: S({ color: 0x283748, roughness: 0.91 }),
+    frost: S({ color: 0xaccbdd, transparent: true, opacity: 0.43, roughness: 0.31, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
     brass: S({ color: 0xb48038, metalness: 0.73, roughness: 0.39 }),
     upholstery: S({ color: 0x235858, roughness: 0.85 }),
     linen: S({ color: 0xf3d5a5, roughness: 0.77 }),
@@ -593,7 +598,7 @@ function buildCafeteria(pal, out) {
 function furnishInteriors(id, graph, group, palette, out) {
   const batch = new GeoBatch();
   const mats = pick(palette, ['sandstone', 'trim', 'metal', 'glassPlain', 'screen', 'wood', 'marble',
-    'terrazzo', 'brass', 'upholstery', 'linen', 'blackSteel', 'opal', 'amber', 'teal', 'water']);
+    'terrazzo', 'walnut', 'verdigris', 'merlot', 'acoustic', 'frost', 'brass', 'upholstery', 'linen', 'blackSteel', 'opal', 'amber', 'teal', 'water']);
   const plan = Object.fromEntries(graph.nodeList.filter((node) => node.building === id).map((node) => [node.id, node]));
   const walk = graph.edges.filter((edge) => graph.node(edge.a).building === id || graph.node(edge.b).building === id)
     .flatMap((edge) => {
@@ -639,6 +644,42 @@ function furnishInteriors(id, graph, group, palette, out) {
     box('opal', 0.97, 0.035, 0.16, x, y, z);
     fixtures.push({ x, y: y - 0.16, z, color, strength });
   };
+  const floorBorder = (material, x, y, z, w, d) => {
+    const band = 0.065, level = y + 0.017;
+    for (const side of [-1, 1]) {
+      box(material, w, 0.012, band, x, level, z + side * (d - band) / 2);
+      box(material, band, 0.012, d - 2 * band, x + side * (w - band) / 2, level, z);
+    }
+  };
+  const pendant = (x, y, z, radius, color, strength) => {
+    const rotation = { rx: Math.PI / 2 };
+    batch.add('blackSteel', new THREE.TorusGeometry(radius, 0.065, 8, 40), { x, y, z, ...rotation });
+    batch.add('opal', new THREE.TorusGeometry(radius - 0.034, 0.027, 8, 40), { x, y: y - 0.055, z, ...rotation });
+    for (const angle of [0, 2 * Math.PI / 3, 4 * Math.PI / 3]) {
+      box('blackSteel', 0.025, 0.30, 0.025, x + radius * Math.cos(angle), y, z + radius * Math.sin(angle));
+    }
+    fixtures.push({ x, y: y - 0.22, z, color, strength });
+  };
+  const ribbedPanel = (x, y, z, w, h, front, body, rib = 'walnut') => {
+    const direction = front > 0 ? 1 : -1;
+    box(body, w, h, 0.18, x, y, z);
+    const count = Math.floor(w / 0.28);
+    for (let i = 0; i < count; i++) {
+      box(rib, 0.072, h - 0.14, 0.06, x + (i - (count - 1) / 2) * 0.28, y + 0.07, z + direction * 0.107);
+    }
+    box('brass', w - 0.03, 0.026, 0.031, x, y + 0.06, z + direction * 0.147);
+  };
+  const planter = (x, y, z, w, d) => {
+    batch.add('verdigris', new THREE.CylinderGeometry(w * 0.43, w * 0.31, 0.45, 14), { x, y: y + 0.225, z });
+    batch.add('brass', new THREE.TorusGeometry(w * 0.427, 0.019, 6, 18), { x, y: y + 0.444, z, rx: Math.PI / 2 });
+    batch.add('walnut', new THREE.CylinderGeometry(w * 0.38, w * 0.38, 0.02, 14), { x, y: y + 0.443, z });
+    batch.add('walnut', new THREE.CylinderGeometry(0.022, 0.038, 0.91, 8), { x, y: y + 0.86, z });
+    for (const [dx, dy, dz, angle] of [[-.13, .84, .06, .47], [.13, .99, -.12, -.40], [.02, 1.17, .13, .31], [-.09, 1.28, -.05, -.35]]) {
+      batch.add('verdigris', new THREE.SphereGeometry(1, 10, 6), {
+        x: x + dx * w, y: y + dy, z: z + dz * d, sx: w * 0.28, sy: 0.17, sz: d * 0.18, rz: angle,
+      });
+    }
+  };
   const desk = (x, y, z, w, d, surface = 'wood') => {
     box(surface, w, 0.085, d, x, y + 0.73, z);
     for (const dx of [-w / 2 + 0.085, w / 2 - 0.085]) {
@@ -673,7 +714,7 @@ function furnishInteriors(id, graph, group, palette, out) {
     box('brass', w + 0.045, 0.06, d + 0.035, x, y + 0.74, z);
     for (const dx of [-w / 2 + 0.018, w / 2 - 0.018]) box('glassPlain', 0.028, 0.41, d, x + dx, y + 0.8, z);
     for (const dz of [-d / 2 + 0.018, d / 2 - 0.018]) box('glassPlain', w - 0.055, 0.41, 0.028, x, y + 0.8, z + dz);
-    box('glassPlain', w, 0.027, d, x, y + 1.21, z);
+    box('frost', w, 0.027, d, x, y + 1.21, z);
     box('linen', w * 0.76, 0.07, d * 0.72, x, y + 0.8, z);
     batch.add('wood', new THREE.CylinderGeometry(0.11, 0.17, 0.19, 10), { x: x - 0.18, y: y + 0.97, z });
     box('amber', 0.32, 0.024, 0.25, x + 0.21, y + 0.872, z);
@@ -702,6 +743,12 @@ function furnishInteriors(id, graph, group, palette, out) {
     const a = plan.ADMIN, m = plan.JINNAH_MUSEUM, c = plan.CR_A02, q = plan.MB_COURTYARD;
     flooring('marble', -20.3, a.y, -28.5, 30.9, 6.7);
     flooring('marble', 20.3, m.y, -28.5, 30.9, 6.7);
+    floorBorder('brass', -20.3, a.y, -28.5, 30.45, 6.21);
+    floorBorder('verdigris', 20.3, m.y, -28.5, 30.45, 6.21);
+    // Walnut and lattice gallery panels sit inside the room shell, away from the rear exits.
+    for (const [x, width] of [[11.7, 8.5], [23.3, 9.9]]) {
+      ribbedPanel(x, m.y, -31.73, width, 2.66, 1, 'verdigris');
+    }
     flooring('terrazzo', -22.1, c.y, -54.9, 12.0, 9.55);
     flooring('terrazzo', q.x, q.y, -41, 50.7, 17.55);
     place(-13.8, a.y, -29.6, 3.1, 0.86, (x, y, z, w, d) => {
@@ -718,7 +765,7 @@ function furnishInteriors(id, graph, group, palette, out) {
     });
     for (const x of [-15.2, -12.6, -10]) frame(x, a.y + 1.32, -31.84, 1.25, 0.85, archStudy);
     for (const x of [10.4, 12.65, 15, 21.8, 24.2, 26.45]) place(x, m.y, -27.15, 1.46, 0.79, exhibit);
-    for (const x of [11.4, 14.25, 17.1, 20, 22.85, 25.7]) frame(x, m.y + 1.32, -31.82, 1.5, 1.0, archStudy);
+    for (const x of [11.4, 14.25, 17.1, 20, 22.85, 25.7]) frame(x, m.y + 1.32, -31.50, 1.5, 1.0, archStudy);
     for (const x of [-25.7, -24, -20, -18.3]) {
       for (const z of [-52.2, -54.2, -56.2]) {
         place(x, c.y, z, 1.25, 0.55, desk);
@@ -729,7 +776,9 @@ function furnishInteriors(id, graph, group, palette, out) {
       box('wood', w, 1.03, d, x, y, z);
       box('brass', w + 0.06, 0.05, d + 0.06, x, y + 1.03, z);
     });
-    presentation(-22, c.y + 1.34, -59.82, 3.7, 1.27);
+    ribbedPanel(-22, c.y, -59.76, 10.8, 2.72, 1, 'verdigris', 'walnut');
+    presentation(-22, c.y + 1.22, -59.52, 4.5, 1.27);
+    pendant(-22, c.y + 2.63, -54.65, 1.10, 0xffebd6, 38);
     const fountain = (x, y, z) => {
       batch.add('sandstone', new THREE.CylinderGeometry(2.14, 2.24, 0.36, 28), { x, y: y + 0.18, z });
       batch.add('sandstone', new THREE.TorusGeometry(2.03, 0.135, 7, 28), { x, y: y + 0.41, z, rx: Math.PI / 2 });
@@ -738,13 +787,22 @@ function furnishInteriors(id, graph, group, palette, out) {
       batch.add('brass', new THREE.SphereGeometry(0.12, 10, 8), { x, y: y + 1.27, z });
     };
     place(8.7, q.y, -43.85, 4.48, 4.48, fountain);
-    for (const x of [-17.9, 12.6, 22.2]) light(x, a.y + 2.66, -28.75);
+    pendant(-12, a.y + 2.63, -27.58, 0.78, 0xffcb92, 42);
+    pendant(14.6, m.y + 2.65, -28.65, 0.68, 0xffcd9c, 44);
+    pendant(22.2, m.y + 2.65, -28.65, 0.68, 0xffcd9c, 44);
+    place(-7.3, a.y, -30.7, 0.72, 0.72, planter);
+    place(27.1, m.y, -30.31, 0.72, 0.72, planter);
+    light(-17.9, a.y + 2.66, -28.75);
     for (const x of [-25.4, -18.7]) light(x, c.y + 2.68, -55.3, 0xffe4c6, 53);
   }
   if (id === 'TH') {
     const lab = plan.ENV_LAB, faculty = plan.FACULTY_ROOMS;
     flooring('terrazzo', 61.9, lab.y, -28.5, 31.4, 14.6);
     flooring('terrazzo', 58.0, faculty.y, -28.55, 23.4, 14.3);
+    floorBorder('verdigris', 61.9, lab.y, -28.5, 30.95, 14.2);
+    ribbedPanel(55.5, faculty.y, -35.72, 14.1, 2.6, 1, 'verdigris');
+    floorBorder('brass', 57.8, faculty.y, -32.15, 12.2, 5.6);
+    place(49.6, faculty.y, -34.5, 0.73, 0.73, planter);
     for (const x of [49, 52, 55.2, 58.4]) {
       place(x, lab.y, -32.9, 1.94, 0.94, (px, y, z, w, d) => {
         desk(px, y, z, w, d, 'terrazzo');
@@ -762,13 +820,21 @@ function furnishInteriors(id, graph, group, palette, out) {
       box('wood', w, 0.36, d, x, y, z);
       box('marble', w + 0.04, 0.075, d + 0.04, x, y + 0.36, z);
     });
-    for (const x of [51, 54, 57, 60]) frame(x, faculty.y + 1.41, -35.82, 1.27, 0.92, archStudy);
+    for (const x of [51, 54, 57, 60]) frame(x, faculty.y + 1.41, -35.48, 1.27, 0.92, archStudy);
     for (const x of [50.3, 56.3, 62.3]) light(x, lab.y + 2.74, -30.8, 0xffead0, 50);
-    light(58, faculty.y + 2.7, -32, 0xffcc95, 54);
+    pendant(58, faculty.y + 2.71, -32.9, 1.04, 0xffcc95, 53);
   }
   if (id === 'IT') {
     const lobby = plan.IT_LOBBY;
     flooring('marble', -66, lobby.y, -48.62, 21.5, 12.91);
+    floorBorder('verdigris', -66, lobby.y, -48.5, 20.95, 12.3);
+    batch.add('verdigris', new THREE.RingGeometry(1.72, 1.83, 42), {
+      x: -66, y: lobby.y + 0.026, z: -46.3, rx: -Math.PI / 2,
+    });
+    pendant(-66.0, lobby.y + 2.67, -46.3, 1.48, 0xe0efff, 54);
+    pendant(-66.0, lobby.y + 2.86, -46.3, 0.96, 0xffe1bb, 31);
+    place(-56.9, lobby.y, -44.25, 0.85, 0.85, planter);
+    place(-75.8, lobby.y, -44.95, 0.9, 0.9, planter);
     place(-59, lobby.y, -45.0, 3.2, 0.8, (x, y, z, w, d) => {
       box('blackSteel', w, 0.95, d, x, y, z);
       box('marble', w + 0.09, 0.09, d + 0.07, x, y + 0.95, z);
@@ -777,7 +843,6 @@ function furnishInteriors(id, graph, group, palette, out) {
     });
     place(-73.9, lobby.y, -45.55, 3.27, 0.88, lounge);
     place(-71.55, lobby.y, -43.35, 2.69, 0.83, lounge);
-    light(-66.0, lobby.y + 2.72, -45.8, 0xffe3bc, 52);
     light(-60.2, lobby.y + 2.72, -47.8, 0xdaf0ff, 52);
     for (const node of Object.values(plan).filter((n) => n.kind === 'room')) {
       const y = node.y;
@@ -804,7 +869,13 @@ function furnishInteriors(id, graph, group, palette, out) {
             box(slot % 3 ? 'teal' : 'amber', 0.11, 0.028, 0.031, px + 0.22, py + 0.17 + slot * 0.175, pz + 0.49);
           }
         }, 2.06);
-        presentation(-70, y + 1.37, -52.8, 4.35, 1.81, true);
+        place(-68.3, y, -53.05, 5.6, 0.3, (x,py,z,w) => {
+          ribbedPanel(x, py, z, w, 2.63, 1, 'acoustic', 'blackSteel');
+          box('teal', w - 0.12, 0.047, 0.031, x, py + 2.57, z + 0.17);
+          presentation(x, py + 0.71, z + 0.182, 4.4, 1.77, true);
+        }, 2.63);
+        // Low architectural lighting at the outer rows gives the benches a continuous horizon.
+        for (const x of [-75.41, -60.91]) box('teal', 0.042, 0.032, 8.5, x, y + 0.03, -47.7);
       } else if (node.id === 'IT_301') {
         for (const x of [-72.7, -70.3, -67.9, -65.5, -57.5]) {
           for (const z of [-50.2, -47.25, -44.5]) {
@@ -813,7 +884,10 @@ function furnishInteriors(id, graph, group, palette, out) {
           }
         }
         place(-62.4, y, -52.55, 1.10, 0.73, (x,py,z,w,d) => box('wood', w, 1.04, d, x, py, z));
-        presentation(-69.5, y + 1.35, -53.15, 5.8, 1.95, true);
+        place(-73.5, y, -52.7, 5.95, 0.34, (x,py,z,w) => {
+          ribbedPanel(x, py, z, w, 2.66, 1, 'acoustic');
+          presentation(x, py + 0.67, z + 0.184, 4.74, 1.83, true);
+        }, 2.66);
       } else {
         for (const [x, z] of [[-73.1, -48.1], [-68.8, -45.2], [-63.8, -50.45], [-57.2, -44.1]]) {
           place(x, y, z, 2.35, 0.89, desk);
@@ -821,7 +895,11 @@ function furnishInteriors(id, graph, group, palette, out) {
           place(x + 0.52, y, z + 0.74, 0.48, 0.46, chair, 0.9);
         }
         place(-73.8, y, -43.3, 2.41, 0.83, lounge);
-        presentation(-74.65, y + 1.43, -50.65, 3.21, 1.46, true);
+        place(-74.65, y, -52.78, 3.65, 0.29, (x,py,z,w) => {
+          ribbedPanel(x, py, z, w, 2.53, 1, 'verdigris');
+          presentation(x, py + 0.7, z + 0.166, 2.95, 1.38, true);
+        }, 2.56);
+        pendant(-72.47, y + 2.67, -45.5, 0.91, 0xffe4c3, 38);
       }
       light(-71.9, y + 2.72, -48.7, 0xdeedff, 56);
       light(-63.6, y + 2.72, -47.3, 0xffd6ad, 53);
@@ -833,7 +911,16 @@ function furnishInteriors(id, graph, group, palette, out) {
     flooring('terrazzo', -54.0, library.y, 33.0, 15.55, 13.6);
     flooring('terrazzo', -71.1, hall.y, 48.96, 25.1, 25.5);
     place(-73.0, hall.y, 58.0, 12.95, 3.15, (x,y,z,w,d) => box('wood', w, 0.65, d, x, y, z), 0.65);
-    presentation(-73, hall.y + 2.4, 61.5, 9.0, 2.1, false, -1);
+    ribbedPanel(-73, hall.y + 0.64, 61.66, 15.2, 3.2, -1, 'merlot', 'walnut');
+    presentation(-73, hall.y + 1.25, 61.41, 9.0, 1.95, false, -1);
+    // The front edge and fluted surround make the stage readable from the aisle.
+    box('amber', 12.91, 0.045, 0.033, -73.0, hall.y + 0.54, 56.42);
+    floorBorder('brass', -54, library.y, 33, 14.95, 13.0);
+    place(-54.5, library.y, 36.8, 3.22, 0.94, (x,y,z,w,d) => {
+      desk(x, y, z, w, d, 'walnut');
+      box('brass', w - 0.2, 0.056, 0.061, x, y + 0.9, z);
+      for (const direction of [-1, 1]) box('opal', 0.545, 0.056, 0.224, x + direction * 0.77, y + 0.95, z);
+    });
     for (const x of [-80, -78, -76, -73, -68, -66]) {
       for (const z of [40, 42.1, 44.2, 46.3, 48.4, 50.5, 52.6]) place(x, hall.y, z, 0.65, 0.68, chair, 0.93);
     }
@@ -847,11 +934,16 @@ function furnishInteriors(id, graph, group, palette, out) {
       }
     }, 2.18);
     light(-54.4, library.y + 2.67, 33.45, 0xffe2ad, 55);
-    light(-72.0, hall.y + 2.69, 49.23, 0xffca98, 68);
+    pendant(-72.0, hall.y + 2.82, 49.23, 1.88, 0xffca98, 66);
+    pendant(-72.0, hall.y + 2.82, 53.33, 1.46, 0xffdbb5, 54);
   }
   if (id === 'CAF') {
     const cafe = plan.CAFETERIA;
     flooring('terrazzo', -56, cafe.y, 0, 15.28, 15.21);
+    floorBorder('verdigris', -56, cafe.y, 0, 14.76, 14.48);
+    ribbedPanel(-58.0, cafe.y, -7.56, 8.34, 2.62, 1, 'verdigris');
+    place(-62.5, cafe.y, 6.85, 0.84, 0.84, planter);
+    place(-50.5, cafe.y, 6.77, 0.84, 0.84, planter);
     place(-62.25, cafe.y, 0, 1.75, 12.5, (x, y, z, w, d) => {
       box('wood', w, 0.99, d, x, y, z);
       box('marble', w + 0.11, 0.08, d + 0.09, x, y + 0.99, z);
@@ -865,10 +957,10 @@ function furnishInteriors(id, graph, group, palette, out) {
       for (const d of [-0.84, 0.84]) place(x, cafe.y, z + d, 0.49, 0.44, chair, 0.93);
     }
     light(-59.6, cafe.y + 2.62, 0.2, 0xffbf8b, 58);
-    light(-53.2, cafe.y + 2.62, 1.5, 0xffdbb1, 49);
+    pendant(-53.2, cafe.y + 2.62, 1.5, 1.08, 0xffdbb1, 49);
   }
 
-  const interior = batch.build(mats, { name: `${id}:Interiors`, noShadow: ['glassPlain', 'opal', 'water', 'marble', 'terrazzo'] });
+  const interior = batch.build(mats, { name: `${id}:Interiors`, noShadow: ['glassPlain', 'frost', 'opal', 'water', 'marble', 'terrazzo'] });
   interior.userData.cutawayRole = 'interior';
   for (const mesh of interior.children) {
     if (!mesh.name.endsWith(':blackSteel') && !mesh.name.endsWith(':glassPlain')) continue;
@@ -1037,18 +1129,32 @@ export function buildCampus(scene, graph, textures) {
 
     update(dt, elapsed, camera) {
       for (const rec of buildings.values()) updateFade(rec, dt);
-      const candidates = out.fixtures.filter((f) => {
-        const rec = buildings.get(f.building);
-        return f.y <= rec.cutHeight && camera.position.distanceToSquared(f) < 48 ** 2;
-      }).sort((a, b) => camera.position.distanceToSquared(a) - camera.position.distanceToSquared(b));
-      for (const [i, light] of lights.entries()) {
-        const fixture = candidates[i];
-        const target = fixture ? fixture.strength * interiorIntensity : 0;
-        if (fixture) {
+      const candidates = out.fixtures.flatMap((fixture) => {
+        const rec = buildings.get(fixture.building);
+        const distance = camera.position.distanceToSquared(fixture);
+        if (distance >= 48 ** 2 || fixture.y > rec.cutHeight) return [];
+        const indoor = Number.isFinite(rec.ceiling);
+        if (indoor && fixture.y < rec.ceiling - BUILDINGS[fixture.building].floorH) return [];
+        return [{ fixture, score: distance - (indoor ? 230 : 0) }];
+      }).sort((a, b) => a.score - b.score).slice(0, lights.length).map(({ fixture }) => fixture);
+      const pending = candidates.filter((fixture) => !lights.some((light) => light.userData.fixture === fixture));
+      const ease = 1 - Math.exp(-dt * 9);
+      for (const light of lights) {
+        let fixture = light.userData.fixture;
+        if (fixture && !candidates.includes(fixture)) {
+          // Dim a lamp before moving it to keep doorway transitions from flashing.
+          light.intensity *= 1 - ease;
+          if (light.intensity > 0.6) continue;
+          fixture = null;
+          light.userData.fixture = null;
+        }
+        if (!fixture && pending.length) {
+          fixture = pending.shift();
+          light.userData.fixture = fixture;
           light.color.setHex(fixture.color);
           light.position.set(fixture.x, fixture.y, fixture.z);
         }
-        light.intensity += (target - light.intensity) * (1 - Math.exp(-dt * 7));
+        light.intensity += ((fixture ? fixture.strength * interiorIntensity : 0) - light.intensity) * ease;
       }
       if (Math.abs(clockTarget - clockTime) > 1e-3) clockTime += (clockTarget - clockTime) * Math.min(1, dt * 1.5);
       const h = clockTime % 12, mnt = (clockTime % 1) * 60;

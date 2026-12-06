@@ -33,6 +33,8 @@ if (params.has('test')) {      // headless test mode: surface runtime errors in 
   addEventListener('unhandledrejection', (e) => { window.__errors.push(String(e.reason)); document.title = `ERR ${e.reason}`; });
 }
 const SPEEDS = [1, 2, 4, 6, 10, 15, 25, 40, Infinity];
+const CAMERA_MODES = ['third', 'drone', 'first'];
+const LIGHTING_MODES = ['day', 'golden', 'night'];
 
 async function progress(pct, text) {
   $('loaderBar').style.width = `${pct}%`;
@@ -58,7 +60,7 @@ class App {
     $('viewport').appendChild(this.labels.domElement);
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.25, 3500);
+    this.camera = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.12, 2000);
     this.graph = new CampusGraph();
 
     await progress(25, 'Painting procedural textures (sandstone, brick, terracotta)…');
@@ -76,12 +78,24 @@ class App {
     this.labelElements = this.labels.domElement;
 
     await progress(88, 'Post-processing…');
-    this.composer = new EffectComposer(renderer);
+    const gl = renderer.getContext();
+    const hdr = renderer.capabilities.isWebGL2 && renderer.extensions.has('EXT_color_buffer_float');
+    const samples = renderer.capabilities.isWebGL2
+      ? gl.getInternalformatParameter(gl.RENDERBUFFER, hdr ? gl.RGBA16F : gl.RGBA8, gl.SAMPLES)
+      : [];
+    const frameTarget = new THREE.WebGLRenderTarget(1, 1, {
+      type: hdr ? THREE.HalfFloatType : THREE.UnsignedByteType,
+      samples: Math.max(0, ...(samples ?? []).filter((count) => count <= 4)),
+    });
+    frameTarget.texture.name = 'Campus HDR';
+    this.composer = new EffectComposer(renderer, frameTarget);
+    this.composerPixelRatio = renderer.getPixelRatio();
     this.composer.addPass(new RenderPass(this.scene, this.camera));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.55, 0.45, 1.0);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     this.fx = true;
+    this.cleanView = false;
 
     this.ui = new UI(this.graph);
     this.tree = new SearchTreeView($('treeCanvas'), $('treeTip'), this.graph);
@@ -106,7 +120,8 @@ class App {
     this.ui.algoInfo('astar');
     this.setStart('GATE', true);
     this.setGoal('IT_201');
-    this.env.setTimeOfDay(params.get('tod') || 'day', true);
+    const lighting = params.get('tod');
+    this.env.setTimeOfDay(LIGHTING_MODES.includes(lighting) ? lighting : 'day', true);
     this._setupCompactLayout();
     this.campus.applyLighting(this.env.state);
     this._onResize();
@@ -143,6 +158,12 @@ class App {
     const w = innerWidth, h = innerHeight;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    const ratio = this.fx ? Math.min(devicePixelRatio, 1.75, Math.sqrt(3200000 / (w * h))) : 1;
+    if (this.renderer.getPixelRatio() !== ratio) this.renderer.setPixelRatio(ratio);
+    if (this.composerPixelRatio !== ratio) {
+      this.composer.setPixelRatio(ratio);
+      this.composerPixelRatio = ratio;
+    }
     this.renderer.setSize(w, h);
     this.labels.setSize(w, h);
     this.composer.setSize(w, h);
@@ -435,9 +456,10 @@ class App {
     $('tgFx').addEventListener('click', (e) => {
       this.fx = !this.fx;
       e.currentTarget.classList.toggle('active', this.fx);
-      this.renderer.setPixelRatio(this.fx ? Math.min(devicePixelRatio, 1.75) : 1);
       this._onResize();
     });
+    $('btnCleanView').addEventListener('click', () => this.toggleCleanView());
+    $('btnExitCleanView').addEventListener('click', () => this.toggleCleanView());
     $('btnHelp').addEventListener('click', () => { $('helpModal').hidden = false; });
     $('helpClose').addEventListener('click', () => { $('helpModal').hidden = true; });
     $('helpModal').addEventListener('click', (e) => { if (e.target.id === 'helpModal') $('helpModal').hidden = true; });
@@ -486,16 +508,29 @@ class App {
   toggleGraph() { const v = !this.overlay.visible; this.overlay.setVisible(v); $('tgGraph').classList.toggle('active', v); }
   cycleLabels() {
     const enabled = this.state.labelsOn = !this.state.labelsOn;
+    this._updateSceneLabels();
+    const toggle = $('tgLabels');
+    toggle.textContent = `🏷 Labels ${enabled ? 'ON' : 'OFF'}`;
+    toggle.classList.toggle('active', enabled);
+    toggle.setAttribute('aria-pressed', String(enabled));
+  }
+  _updateSceneLabels() {
+    const enabled = !this.cleanView && this.state.labelsOn;
     this.labelElements.hidden = !enabled;
     for (const object of this.campus.labelObjects) object.visible = enabled;
     for (const object of this.bLabels) object.visible = enabled && this.rig.mode === 'drone';
     this.overlay.setLabelMode(enabled ? 'smart' : 'off');
     if (!enabled) $('hoverTip').hidden = true;
     this.mouse.moved = true;
-    const toggle = $('tgLabels');
-    toggle.textContent = `🏷 Labels ${enabled ? 'ON' : 'OFF'}`;
-    toggle.classList.toggle('active', enabled);
-    toggle.setAttribute('aria-pressed', String(enabled));
+  }
+  toggleCleanView() {
+    this.cleanView = !this.cleanView;
+    document.body.classList.toggle('clean-view', this.cleanView);
+    this.overlay.group.visible = !this.cleanView;
+    $('btnExitCleanView').hidden = !this.cleanView;
+    this.ui.hideMenu();
+    this._updateSceneLabels();
+    $(this.cleanView ? 'btnExitCleanView' : 'btnCleanView').focus();
   }
   toggleXray() { this.state.xray = !this.state.xray; $('tgXray').classList.toggle('active', this.state.xray); }
 
@@ -519,6 +554,7 @@ class App {
   }
 
   _click(x, y) {
+    if (this.cleanView) return;
     const rc = this._ray(x, y);
     const nodeHit = this.overlay.visible ? rc.intersectObjects(this.overlay.pickables, false)[0] : null;
     const bHit = rc.intersectObjects(this.campus.pickables, false).find((hit) => {
@@ -545,7 +581,7 @@ class App {
   }
 
   _hover() {
-    if (!this.mouse.moved || this.mouse.down) return;
+    if (this.cleanView || !this.mouse.moved || this.mouse.down) return;
     this.mouse.moved = false;
     if (!this.overlay.visible) return;
     const hit = this._ray(this.mouse.x, this.mouse.y).intersectObjects(this.overlay.pickables, false)[0];
@@ -565,6 +601,7 @@ class App {
   _bindKeys() {
     this.keys = new Set();
     addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLButtonElement && ['Enter', ' '].includes(e.key)) return;
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') {
         if (e.key === 'Escape') e.target.blur();
         return;
@@ -581,8 +618,9 @@ class App {
       if (k === 'r') this.reset();
       if (k === 'g') this.toggleGraph();
       if (k === 'l') this.cycleLabels();
+      if (k === 'c' || (k === 'escape' && this.cleanView)) this.toggleCleanView();
       if (k === 'x') this.toggleXray();
-      if (k === 't') { const o = ['day', 'golden', 'night']; this.setTimeOfDay(o[(o.indexOf(this.env.mode) + 1) % 3]); }
+      if (k === 't') this.setTimeOfDay(LIGHTING_MODES[(LIGHTING_MODES.indexOf(this.env.mode) + 1) % LIGHTING_MODES.length]);
       if (k === 'h') $('helpModal').hidden = !$('helpModal').hidden;
       if (k === 'enter') { e.preventDefault(); $('chatInput').focus(); }
       if (k === 'escape') { this.ui.hideMenu(); $('helpModal').hidden = true; }
@@ -625,10 +663,10 @@ class App {
     this.env.update(dt, this.camera);
     this.campus.update(dt, t, this.camera);
     this.overlay.update(dt, t, this.camera);
-    for (const o of this.bLabels) o.visible = this.rig.mode === 'drone' && this.state.labelsOn;
+    for (const o of this.bLabels) o.visible = !this.cleanView && this.rig.mode === 'drone' && this.state.labelsOn;
     this._hover();
     if (this.fx) this.composer.render(); else this.renderer.render(this.scene, this.camera);
-    if (this.state.labelsOn) this.labels.render(this.scene, this.camera);
+    if (!this.cleanView && this.state.labelsOn) this.labels.render(this.scene, this.camera);
   }
 
   /** Buildings between the camera and the avatar (or containing it) turn see-through. */
@@ -646,12 +684,13 @@ class App {
       const footprint = building.footprint;
       const inside = c.x > footprint.x0 && c.x < footprint.x1 && c.z > footprint.z0 && c.z < footprint.z1;
       const atEntrance = Math.hypot(c.x - entry.x, c.y - entry.y, c.z - entry.z) <= 3;
-      const ceiling = inside || atEntrance
+      const inspectInterior = this.rig.mode !== 'drone' || dist < 35;
+      const ceiling = inspectInterior && (inside || atEntrance)
         ? Math.max(building.baseY, c.y) + Math.min(3.1, building.floorH - 0.4)
         : Infinity;
       let f = 1;
       if (this.state.xray) f = 0.22;
-      else if (inside || atEntrance || this.rig.mode !== 'drone') {
+      else if (inspectInterior && (inside || atEntrance || this.rig.mode !== 'drone')) {
         const hit = ray.intersectBox(rec.box, this.cutawayHit);
         if (hit && !rec.box.containsPoint(cam) && cam.distanceTo(hit) < dist - 0.2) f = 0.18;
       }
@@ -662,16 +701,23 @@ class App {
   /* ==================================================== automation hooks */
   _autotest() {
     // e.g. index.html?algo=bfs&start=GATE&goal=LIBRARY&autorun=1&speed=8&cam=third&tod=night&events=rain
-    if (params.get('events')) params.get('events').split(',').forEach((e) => EVENTS[e] && this.toggleEvent(e, true));
-    if (params.get('start')) this.setStart(params.get('start'), true);
-    if (params.get('goal')) this.setGoal(params.get('goal'));
-    if (params.get('algo')) this.setAlgo(params.get('algo'));
-    if (params.get('speed')) { $('speed').value = params.get('speed'); $('speed').dispatchEvent(new Event('input')); }
-    if (params.get('cam')) this.setCamera(params.get('cam'));
+    for (const event of new Set((params.get('events') ?? '').split(','))) {
+      if (Object.hasOwn(EVENTS, event)) this.toggleEvent(event, true);
+    }
+    const start = params.get('start'), goal = params.get('goal'), algo = params.get('algo');
+    const cam = params.get('cam'), speed = params.get('speed');
+    if (this.graph.node(start)) this.setStart(start);
+    if (this.graph.node(goal)) this.setGoal(goal);
+    if (ALGORITHM_ORDER.includes(algo)) this.setAlgo(algo);
+    if (speed !== null && /^[0-8]$/.test(speed)) {
+      $('speed').value = speed;
+      $('speed').dispatchEvent(new Event('input'));
+    }
+    if (CAMERA_MODES.includes(cam)) this.setCamera(cam);
     if (params.get('ask')) this.ask(params.get('ask'));
     else if (params.get('autorun')) this.startSearch({ instant: params.get('speed') === '8' });
     if (params.get('walkto')) { this.lastResult && this.walk(); }
-    if (params.get('tab')) document.querySelector(`[data-tab="${params.get('tab')}"]`)?.click();
+    if (params.has('tab')) [...document.querySelectorAll('[data-tab]')].find((button) => button.dataset.tab === params.get('tab'))?.click();
     if (params.has('test')) setTimeout(() => { if (!window.__errors.length) document.title = `OK frames`; }, 3000);
   }
 }

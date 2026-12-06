@@ -147,6 +147,47 @@ function makeTerrazzo(aniso) {
   return toTexture(c, { aniso });
 }
 
+function makeCanopy(aniso) {
+  const size = 256;
+  const [canvas, ctx] = makeCanvas(size, size);
+  const rand = mulberry32(1633);
+  const groups = [
+    [0.47, 0.51, 0.39], [0.31, 0.43, 0.22], [0.68, 0.42, 0.22],
+    [0.52, 0.28, 0.21], [0.37, 0.66, 0.23], [0.68, 0.66, 0.22],
+  ];
+  for (const [cx, cy, spread] of groups) {
+    for (let i = 0; i < 300; i++) {
+      const a = rand() * Math.PI * 2;
+      const r = Math.sqrt(rand()) * spread * (0.88 + Math.sin(a * 5) * 0.12);
+      const x = (cx + Math.cos(a) * r) * size, y = (cy + Math.sin(a) * r) * size;
+      const length = 2.8 + rand() * 6;
+      const light = 27 + rand() * 19 + (0.5 - y / size) * 7;
+      ctx.fillStyle = hsl(83 + rand() * 23, 33 + rand() * 14, light);
+      ctx.beginPath();
+      ctx.ellipse(x, y, length, length * 0.32, a + rand() - 0.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  return toTexture(canvas, { aniso, repeat: false });
+}
+
+function makePalmBark(aniso) {
+  const [canvas, ctx] = makeCanvas(128, 256);
+  const rand = mulberry32(1634);
+  ctx.fillStyle = '#9b8c77';
+  ctx.fillRect(0, 0, 128, 256);
+  for (let y = 0; y < 256; y += 16) {
+    const g = ctx.createLinearGradient(0, y, 0, y + 16);
+    g.addColorStop(0, '#716552');
+    g.addColorStop(0.3, '#a99b86');
+    g.addColorStop(1, '#988670');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, y, 128, 16);
+  }
+  speckle(ctx, 128, 256, rand, 1700, 0.18, 0.18, 2);
+  return toTexture(canvas, { aniso });
+}
+
 export function createTextures(maxAniso = 8) {
   const aniso = Math.min(8, maxAniso);
   const T = {};
@@ -263,6 +304,11 @@ export function createTextures(maxAniso = 8) {
     const r = mulberry32(77);
     ctx.fillStyle = '#34373c';
     ctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 2100; i++) {
+      const tone = Math.round(48 + r() * 27), x = r() * 256, y = r() * 256;
+      ctx.fillStyle = `rgba(${tone},${tone},${tone + 2},0.65)`;
+      ctx.fillRect(x, y, 1 + r() * 3, 0.8 + r() * 2);
+    }
     speckle(ctx, 256, 256, r, 9000, 0.09, 0.15, 1.5);
     T.asphalt = toTexture(c, { aniso });
   }
@@ -290,6 +336,8 @@ export function createTextures(maxAniso = 8) {
 
   T.marble = makeMarble(aniso);
   T.terrazzo = makeTerrazzo(aniso);
+  T.canopy = makeCanopy(aniso);
+  T.palmBark = makePalmBark(aniso);
   const relief = {
     sandstone: { grid: [128, 64, 3, true], grain: 0.21, roughness: 0.84, seed: 81 },
     brick: { grid: [64, 512 / 20, 3, true], grain: 0.33, roughness: 0.81, seed: 82 },

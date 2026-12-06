@@ -25,9 +25,32 @@ function decalMat(map, color, layer, extra = {}) {
 }
 
 /* ---------------- tree templates ---------------- */
+function palmFrond(length, spread, lift) {
+  const positions = [];
+  const point = (t, side = 0, droop = 0) => [t * length, lift * Math.sin(Math.PI * t) - t * t * 0.55 - droop, side];
+  for (let i = 0; i < 12; i++) {
+    const a = i / 12, b = (i + 1) / 12;
+    positions.push(...point(a, -0.018), ...point(a, 0.018), ...point(b, 0.014),
+      ...point(a, -0.018), ...point(b, 0.014), ...point(b, -0.014));
+    if (i === 0) continue;
+    const out = spread * Math.sin(Math.PI * a ** 0.85);
+    const tip = Math.min(1.06, a + 0.19);
+    for (const sign of [-1, 1]) {
+      const root = point(a, sign * 0.015), end = point(tip, sign * out, out * 0.36);
+      const ridge = point(a + 0.1, sign * out * 0.5, out * 0.14);
+      const base = point(a + 0.058, sign * 0.018);
+      positions.push(...root, ...ridge, ...end, ...root, ...end, ...base);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
 function palmGeometries(rand) {
   const H = 7 + rand() * 3, bend = (rand() - 0.5) * 1.6;
-  const trunk = new THREE.CylinderGeometry(0.2, 0.3, H, 7, 8);
+  const trunk = scaleUV(new THREE.CylinderGeometry(0.175, 0.32, H, 10, 8), 1, H / 2.8);
   const p = trunk.attributes.position;
   for (let i = 0; i < p.count; i++) {
     const t = (p.getY(i) + H / 2) / H;
@@ -36,39 +59,43 @@ function palmGeometries(rand) {
   trunk.translate(0, H / 2, 0);
   trunk.computeVertexNormals();
   const fronds = [];
-  const n = 9;
+  const n = 13;
   for (let k = 0; k < n; k++) {
-    const f = new THREE.PlaneGeometry(1.0, 3.6, 1, 6);
-    const fp = f.attributes.position;
-    for (let i = 0; i < fp.count; i++) {
-      const t = (fp.getY(i) + 1.8) / 3.6;
-      fp.setX(i, fp.getX(i) * Math.sin(Math.PI * Math.min(1, t * 1.15)) * 0.9);
-      fp.setZ(i, -1.6 * t * t);
-      fp.setY(i, t * 3.2);
-    }
-    f.computeVertexNormals();
-    f.rotateX(-1.05 + rand() * 0.25);
-    f.rotateY((k / n) * Math.PI * 2 + rand() * 0.3);
-    f.translate(bend, H - 0.1, 0);
+    const upper = k % 3 === 0;
+    const f = palmFrond((upper ? 2.05 : 2.8) + rand() * 0.7, 0.46 + rand() * 0.16, upper ? 1.6 : 0.7);
+    f.rotateX((rand() - 0.5) * 0.36);
+    f.rotateY((k / n) * Math.PI * 2 + rand() * 0.24);
+    f.translate(bend, H - 0.12, 0);
     fronds.push(f);
   }
   return { trunk, fronds, top: H };
 }
 
 function neemGeometries(rand) {
-  const H = 3 + rand() * 1.2;
-  const trunk = new THREE.CylinderGeometry(0.22, 0.38, H, 7);
+  const H = 3.05 + rand() * 1.15;
+  const trunk = new THREE.CylinderGeometry(0.17, 0.31, H, 9);
   trunk.translate(0, H / 2, 0);
-  const blobs = [];
-  const n = 4 + Math.floor(rand() * 3);
-  for (let i = 0; i < n; i++) {
-    const r = 1.6 + rand() * 1.2;
-    const g = new THREE.IcosahedronGeometry(r, 0);
-    const a = rand() * Math.PI * 2, d = i === 0 ? 0 : 1.2 + rand() * 1.0;
-    g.translate(Math.cos(a) * d, H + 1.2 + rand() * 1.6, Math.sin(a) * d);
-    blobs.push(g);
+  const branches = [trunk], leaves = [];
+  const up = new THREE.Vector3(0, 1, 0);
+  const base = new THREE.Vector3(0, H * 0.68, 0);
+  const phase = rand() * Math.PI;
+  for (let i = 0; i < 6; i++) {
+    const a = phase + i * Math.PI / 3, d = i === 0 ? 0.35 : 1.25 + rand() * 0.7;
+    const crown = new THREE.Vector3(Math.cos(a) * d, H + (i === 0 ? 2 : 0.65) + rand(), Math.sin(a) * d);
+    const direction = crown.clone().sub(base);
+    const branch = new THREE.CylinderGeometry(0.035, 0.105, direction.length(), 6);
+    branch.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up, direction.normalize()));
+    branch.translate((base.x + crown.x) / 2, (base.y + crown.y) / 2, (base.z + crown.z) / 2);
+    branches.push(branch);
+    for (const angle of [a, a + Math.PI / 2, a + Math.PI * 0.28]) {
+      const card = new THREE.PlaneGeometry(3.7 + rand() * 0.65, 3.4 + rand() * 0.6);
+      card.rotateX((rand() - 0.5) * 1.7);
+      card.rotateY(angle);
+      card.translate(crown.x, crown.y, crown.z);
+      leaves.push(card);
+    }
   }
-  return { trunk, blobs };
+  return { branches, leaves };
 }
 
 /* ---------------- crowd system (convocation / lunch rush) ---------------- */
@@ -180,12 +207,14 @@ export function buildGrounds(root, graph, T, pal) {
     lawnPath: decalMat(T.dirt, 0xffffff, 2),
     junction: decalMat(T.paving, 0xf3eee4, 3, relief('paving', 0.06)),
     asphalt: decalMat(T.asphalt, 0xffffff, 1, relief('asphalt', 0.03)),
-    marking: decalMat(null, 0xf2f2f2, 5, { roughness: 0.6 }),
+    marking: decalMat(null, 0xd9d7c9, 5, { roughness: 0.78 }),
+    roadEdge: decalMat(null, 0xb39b58, 5, { roughness: 0.78 }),
     water: new THREE.MeshStandardMaterial({ map: T.water, color: 0xbfe3ff, roughness: 0.08, metalness: 0.2, transparent: true, opacity: 0.88 }),
     trunk: new THREE.MeshStandardMaterial({ color: 0x6b4f35, roughness: 0.95, flatShading: true }),
-    palmTrunk: new THREE.MeshStandardMaterial({ color: 0x8b7458, roughness: 0.95, flatShading: true }),
-    palmLeaf: new THREE.MeshStandardMaterial({ color: 0x3f7f35, roughness: 0.8, side: THREE.DoubleSide, flatShading: true }),
-    neemLeaf: new THREE.MeshStandardMaterial({ color: 0x4b7a2a, roughness: 0.85, flatShading: true }),
+    palmTrunk: new THREE.MeshStandardMaterial({ map: T.palmBark, color: 0xc9b598, roughness: 0.95 }),
+    palmLeaf: new THREE.MeshStandardMaterial({ color: 0x426a39, roughness: 0.75, side: THREE.DoubleSide, flatShading: true }),
+    palmCrown: new THREE.MeshStandardMaterial({ color: 0x587743, roughness: 0.79, side: THREE.DoubleSide, flatShading: true }),
+    neemLeaf: new THREE.MeshStandardMaterial({ map: T.canopy, roughness: 0.83, alphaTest: 0.52, side: THREE.DoubleSide, flatShading: true }),
     hedge: new THREE.MeshStandardMaterial({ color: 0x35612a, roughness: 0.95, flatShading: true }),
     flowers: new THREE.MeshStandardMaterial({ color: 0xd9467a, roughness: 0.8, flatShading: true }),
     sandstone: pal.sandstone.clone(), brick: pal.brick.clone(), trim: pal.trim.clone(),
@@ -236,12 +265,20 @@ export function buildGrounds(root, graph, T, pal) {
   // road & sidewalk outside the main gate, parking lot
   deco.add('asphalt', scaleUV(new THREE.PlaneGeometry(900, 16), 90, 1.6), { x: 0, y: 0.005, z: 84, rx: -Math.PI / 2 });
   deco.add('plaza', scaleUV(new THREE.PlaneGeometry(900, 3.5), 225, 1), { x: 0, y: 0.006, z: 74.25, rx: -Math.PI / 2 });
-  for (let x = -440; x < 440; x += 9) deco.add('marking', new THREE.PlaneGeometry(4.5, 0.25), { x, y: 0.012, z: 84, rx: -Math.PI / 2 });
+  for (let x = -440; x < 440; x += 9) {
+    if (Math.abs(x) > 6) deco.add('marking', new THREE.PlaneGeometry(4.0, 0.14), { x, y: 0.012, z: 84, rx: -Math.PI / 2 });
+  }
+  for (const z of [77.6, 90.4]) {
+    deco.add('roadEdge', new THREE.PlaneGeometry(900, 0.10), { x: 0, y: 0.013, z, rx: -Math.PI / 2 });
+  }
+  for (let z = 78.6; z < 91; z += 1.16) {
+    deco.add('marking', new THREE.PlaneGeometry(3.65, 0.58), { x: 0, y: 0.014, z, rx: -Math.PI / 2 });
+  }
   deco.add('asphalt', scaleUV(new THREE.PlaneGeometry(34, 36), 3.4, 3.6), { x: 69, y: 0.009, z: 50, rx: -Math.PI / 2 });
   for (let i = 0; i < 9; i++) {
     for (const z of [38.5, 61.5]) deco.add('marking', new THREE.PlaneGeometry(0.18, 5), { x: 54 + i * 3.4, y: 0.014, z, rx: -Math.PI / 2 });
   }
-  group.add(deco.build(M, { name: 'Pavement', noShadow: ['plaza', 'path', 'lawnPath', 'junction', 'asphalt', 'marking'] }));
+  group.add(deco.build(M, { name: 'Pavement', noShadow: ['plaza', 'path', 'lawnPath', 'junction', 'asphalt', 'marking', 'roadEdge'] }));
 
   /* ---- solid props: walls, gates, fountain, monument, benches, hedges ---- */
   const P = new GeoBatch();
@@ -277,7 +314,22 @@ export function buildGrounds(root, graph, T, pal) {
     P.box('brick', 2.35, 0.6, 2.35, sx * 7.6, 4.6, CZ1);
     P.box('trim', 2.6, 0.35, 2.6, sx * 7.6, 6.6, CZ1);
     P.add('roof', pyramid(2.4, 1.6), { x: sx * 7.6, y: 6.95, z: CZ1 });
-    P.add('darkMetal', worldBox(6.2, 2.6, 0.08), { x: sx * (6.5 - 3.1 * Math.cos(1.2)), y: 1.4, z: CZ1 - 3.1 * Math.sin(1.2), ry: -sx * 1.2 });
+    const angle = -sx * 1.2;
+    const gateX = sx * (6.5 - 3.1 * Math.cos(1.2));
+    const gateZ = CZ1 - 3.1 * Math.sin(1.2);
+    const iron = (geometry, offset, y) => P.add('darkMetal', geometry, {
+      x: gateX + offset * Math.cos(angle), y, z: gateZ - offset * Math.sin(angle), ry: angle,
+    });
+    const picket = worldBox(0.055, 2.43, 0.055);
+    const finial = new THREE.ConeGeometry(0.052, 0.18, 4);
+    for (const y of [0.23, 0.70, 2.2, 2.60]) iron(worldBox(6.18, 0.075, 0.095), 0, y);
+    for (const edge of [-3.08, 3.08]) iron(worldBox(0.12, 2.55, 0.12), edge, 1.40);
+    for (let k = -11; k <= 11; k++) {
+      iron(picket, k * 0.25, 1.42);
+      iron(finial, k * 0.25, 2.73);
+    }
+    const ring = new THREE.TorusGeometry(0.124, 0.024, 6, 16);
+    for (let k = -8; k <= 8; k++) iron(ring, k * 0.333, 0.47);
     colliders.push({ type: 'box', x0: sx * 7.6 - 1.3, x1: sx * 7.6 + 1.3, z0: CZ1 - 1.3, z1: CZ1 + 1.3 });
   }
   P.box('sandstone', 13.0, 1.3, 1.0, 0, 6.0, CZ1);
@@ -305,7 +357,7 @@ export function buildGrounds(root, graph, T, pal) {
     const len = Math.hypot(x1 - x0, z1 - z0), steps = Math.ceil(len / 0.5);
     let run = null;
     const flush = (endT) => {
-      if (!run) return;
+      if (run === null) return;
       const t0 = run, t1 = endT;
       const ax = x0 + (x1 - x0) * t0, az = z0 + (z1 - z0) * t0, bx = x0 + (x1 - x0) * t1, bz = z0 + (z1 - z0) * t1;
       const l = Math.hypot(bx - ax, bz - az);
@@ -406,14 +458,14 @@ export function buildGrounds(root, graph, T, pal) {
   const addPalm = (x, z) => {
     const g = palmGeometries(rand), ry = rand() * Math.PI * 2;
     TB.add('palmTrunk', g.trunk, { x, z, ry });
-    g.fronds.forEach((f) => TB.add('palmLeaf', f, { x, z, ry }));
+    g.fronds.forEach((f, i) => TB.add(i % 3 === 0 ? 'palmCrown' : 'palmLeaf', f, { x, z, ry }));
     treeSpots.push({ x, z });
     colliders.push({ type: 'circle', x, z, r: 0.45 });
   };
   const addNeem = (x, z, s = 1, y = 0) => {
     const g = neemGeometries(rand), ry = rand() * Math.PI * 2;
-    TB.add('trunk', g.trunk, { x, y, z, ry, sx: s, sy: s, sz: s });
-    g.blobs.forEach((bl) => TB.add('neemLeaf', bl, { x, y, z, ry, sx: s, sy: s, sz: s }));
+    g.branches.forEach((branch) => TB.add('trunk', branch, { x, y, z, ry, sx: s, sy: s, sz: s }));
+    g.leaves.forEach((leaf) => TB.add('neemLeaf', leaf, { x, y, z, ry, sx: s, sy: s, sz: s }));
     treeSpots.push({ x, z });
     colliders.push({ type: 'circle', x, z, r: 0.55 * s });
   };
@@ -444,11 +496,30 @@ export function buildGrounds(root, graph, T, pal) {
   water.rotation.x = -Math.PI / 2;
   water.position.set(FX, 0.5, FZ);
   group.add(water);
-  const sprayMat = new THREE.MeshStandardMaterial({ color: 0xdff4ff, transparent: true, opacity: 0.55, roughness: 0.1, depthWrite: false });
-  const spray = new THREE.Mesh(new THREE.ConeGeometry(0.9, 2.4, 16, 1, true), sprayMat);
-  spray.position.set(FX, 3.3, FZ);
-  spray.rotation.x = Math.PI;
+  const sprayRand = mulberry32(303);
+  const droplets = Array.from({ length: 216 }, (_, i) => ({
+    angle: (i % 12) * Math.PI / 6,
+    phase: sprayRand(), speed: 0.62 + sprayRand() * 0.22, spread: 0.66 + sprayRand() * 0.46,
+  }));
+  const sprayGeometry = new THREE.BufferGeometry();
+  const sprayPosition = new THREE.BufferAttribute(new Float32Array(droplets.length * 3), 3);
+  sprayPosition.setUsage(THREE.DynamicDrawUsage);
+  sprayGeometry.setAttribute('position', sprayPosition);
+  const sprayMat = new THREE.PointsMaterial({ color: 0xe1f3ff, map: T.glow, size: 0.11, transparent: true, opacity: 0.8, depthWrite: false });
+  const spray = new THREE.Points(sprayGeometry, sprayMat);
+  spray.position.set(FX, 0.52, FZ);
+  spray.frustumCulled = false;
   group.add(spray);
+  const ripples = Array.from({ length: 3 }, () => {
+    const ripple = new THREE.Mesh(
+      new THREE.RingGeometry(0.98, 1, 32),
+      new THREE.MeshBasicMaterial({ color: 0xc5e2ec, transparent: true, depthWrite: false }),
+    );
+    ripple.rotation.x = -Math.PI / 2;
+    ripple.position.set(FX, 0.512, FZ);
+    group.add(ripple);
+    return ripple;
+  });
 
   /* ---- gate & road signage ---- */
   const signs = [];
@@ -526,30 +597,61 @@ export function buildGrounds(root, graph, T, pal) {
   const glassCar = new THREE.MeshStandardMaterial({ color: 0x1b2631, roughness: 0.1, metalness: 0.6 });
   const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff3c4, emissiveIntensity: 0.2 });
   const tailMat = new THREE.MeshStandardMaterial({ color: 0x550000, emissive: 0xff2a2a, emissiveIntensity: 0.2 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: 0x15171a, roughness: 0.92 });
+  const hubMat = new THREE.MeshStandardMaterial({ color: 0x9ca1a4, roughness: 0.4, metalness: 0.58 });
+  const profile = (coordinates, width, bevel) => {
+    const outline = new THREE.Shape();
+    outline.moveTo(...coordinates[0]);
+    coordinates.slice(1).forEach(([x, y]) => outline.lineTo(x, y));
+    outline.closePath();
+    const geometry = new THREE.ExtrudeGeometry(outline, {
+      depth: width, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, steps: 1,
+    });
+    geometry.translate(0, 0, -width / 2);
+    return geometry;
+  };
+  const bodyGeo = profile([[-2.05, 0.37], [-2.08, 0.72], [-1.83, 0.94], [0.45, 1.04],
+    [1.82, 0.87], [2.02, 0.73], [2.05, 0.46], [1.83, 0.38]], 1.64, 0.078);
+  const cabinGeo = profile([[-1.5, 0.92], [-0.92, 1.48], [0.23, 1.51], [1.12, 0.96]], 1.42, 0.05);
+  const details = new GeoBatch();
+  const tireGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.23, 18);
+  const hubGeo = new THREE.CylinderGeometry(0.227, 0.227, 0.025, 14);
+  for (const side of [-1, 1]) {
+    for (const axle of [-1.28, 1.28]) {
+      details.add('tire', tireGeo, { x: axle, y: 0.35, z: side * 0.82, rx: Math.PI / 2 });
+      details.add('hub', hubGeo, { x: axle, y: 0.35, z: side * 0.93, rx: Math.PI / 2 });
+    }
+    details.box('head', 0.05, 0.12, 0.39, 2.095, 0.66, side * 0.57);
+    details.box('tail', 0.05, 0.13, 0.35, -2.12, 0.67, side * 0.57);
+    details.box('tire', 0.17, 0.12, 0.25, 0.64, 1.08, side * 0.83);
+    details.box('hub', 0.06, 0.48, 0.015, -0.3, 0.97, side * 0.766);
+  }
+  details.box('tire', 0.09, 0.13, 0.72, 2.11, 0.49, 0);
+  details.box('hub', 0.045, 0.1, 0.29, -2.15, 0.47, 0);
+  const equipment = details.build({ tire: tireMat, hub: hubMat, head: headMat, tail: tailMat },
+    { name: 'Vehicle fittings', noShadow: ['head', 'tail', 'hub'] });
   const makeCar = (mat) => {
     const c = new THREE.Group();
-    const body = new THREE.Mesh(worldBox(4.3, 0.85, 1.85), mat); body.position.y = 0.75;
-    const cab = new THREE.Mesh(worldBox(2.3, 0.7, 1.65), glassCar); cab.position.set(-0.2, 1.5, 0);
-    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 1.5), headMat); hl.position.set(2.16, 0.8, 0);
-    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 1.5), tailMat); tl.position.set(-2.16, 0.8, 0);
+    const body = new THREE.Mesh(bodyGeo, mat);
+    const cab = new THREE.Mesh(cabinGeo, glassCar);
     body.castShadow = cab.castShadow = true;
-    c.add(body, cab, hl, tl);
+    c.add(body, cab, equipment.clone(true));
     return c;
   };
   const traffic = [];
   for (let i = 0; i < 10; i++) {
     const car = makeCar(carMats[i % carMats.length]);
     const east = i % 2 === 0;
-    car.position.set(-300 + rand() * 600, 0, east ? 80.5 : 87.5);
+    car.position.set(-275 + Math.floor(i / 2) * 125 + (east ? 32 : 0) + rand() * 25, 0, east ? 80.5 : 87.5);
     car.rotation.y = east ? 0 : Math.PI;
-    traffic.push({ car, v: (east ? 1 : -1) * (9 + rand() * 6) });
+    traffic.push({ car, v: east ? 11.8 : -10.8 });
     group.add(car);
   }
   for (let i = 0; i < 12; i++) {
     if (rand() < 0.25) continue;
     const car = makeCar(carMats[Math.floor(rand() * carMats.length)]);
     const row = i < 6 ? 0 : 1, k = i % 6;
-    car.position.set(55.7 + k * 5.1, 0, row ? 59 : 41);
+    car.position.set(55.7 + k * 3.4, 0, row ? 59 : 41);
     car.rotation.y = Math.PI / 2 + (row ? Math.PI : 0);
     group.add(car);
     colliders.push({ type: 'box', x0: car.position.x - 1.1, x1: car.position.x + 1.1, z0: car.position.z - 2.3, z1: car.position.z + 2.3 });
@@ -585,8 +687,8 @@ export function buildGrounds(root, graph, T, pal) {
     colliders, crowd, signs,
     applyLighting(state) {
       const n = state.night, g = state.golden;
-      M.bulb.emissiveIntensity = 0.2 + n * 4.0 + g * 0.8;
-      glowMat.opacity = Math.min(1, n * 0.9 + g * 0.25);
+      M.bulb.emissiveIntensity = 0.14 + n * 3.4 + g * 0.42;
+      glowMat.opacity = Math.min(0.8, n * 0.74 + g * 0.12);
       poolMat.opacity = n * 0.5 + g * 0.08;
       pointLights.forEach((l) => { l.intensity = n * 22 + g * 3; });
       floods.forEach((s) => { s.intensity = n * 650; });
@@ -607,7 +709,18 @@ export function buildGrounds(root, graph, T, pal) {
         if (t.car.position.x > 330) t.car.position.x = -330;
         if (t.car.position.x < -330) t.car.position.x = 330;
       }
-      spray.scale.set(1 + Math.sin(elapsed * 3) * 0.06, 1 + Math.sin(elapsed * 4.1) * 0.08, 1 + Math.cos(elapsed * 3) * 0.06);
+      for (const [i, drop] of droplets.entries()) {
+        const t = (elapsed * drop.speed + drop.phase) % 1;
+        const distance = (0.14 + 3.45 * t) * drop.spread;
+        const height = Math.max(0, 1.65 + t * (3.4 - 5.05 * t));
+        sprayPosition.setXYZ(i, Math.cos(drop.angle) * distance, height, Math.sin(drop.angle) * distance);
+      }
+      sprayPosition.needsUpdate = true;
+      for (const [i, ripple] of ripples.entries()) {
+        const phase = (elapsed * 0.62 + i / ripples.length) % 1;
+        ripple.scale.setScalar(0.65 + phase * 3.55);
+        ripple.material.opacity = Math.sin(Math.PI * phase) * 0.22;
+      }
       T.water.offset.set(Math.sin(elapsed * 0.2) * 0.05, elapsed * 0.02);
       crowd.update(dt, elapsed);
     },

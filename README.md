@@ -29,6 +29,7 @@ Press **1** for third-person follow and the elevated indoor camera, **2** for
 orbit, or **V** for first person. Use **WASD** in the walkable corridors or
 select **Walk Path** to follow a planned route, including elevator rides.
 Press **L** or use **Labels ON/OFF** to toggle street signs and floating labels.
+Press **C** for a clean campus view with the interface and graph hidden, and **Esc** to bring it back.
 
 The site model retains the original campus bounds and upper-floor IT Tower
 destinations. The stair geometry and avatar use the same graph flight coordinates.

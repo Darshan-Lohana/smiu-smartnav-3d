@@ -10,25 +10,25 @@ const PRESETS = {
     sunElev: 47, sunAzim: 140, sunColor: '#fff0d8', sunInt: 2.8,
     hemiSky: '#d4e6ff', hemiGround: '#6c6650', hemiInt: 0.83,
     rimColor: '#a9d3ff', rimInt: 0.22,
-    top: '#316dc3', horizon: '#b7d5ef', bottom: '#96a3ae',
-    cloud: '#f1eee9', cloudInt: 0.30,
-    fog: '#bcd5ec', fogDensity: 0.00215, exposure: 1.12,
+    top: '#377aba', horizon: '#c7dae7', bottom: '#a2aaad',
+    cloud: '#f1eee9', cloudInt: 0.34,
+    fog: '#c9d8de', fogDensity: 0.0018, exposure: 1.12,
     night: 0, golden: 0, sunGlow: 0.35, sunDisc: 1.0, stars: 0, envInt: 0.75,
   },
   golden: {
-    sunElev: 10, sunAzim: 245, sunColor: '#ffab60', sunInt: 2.65,
-    hemiSky: '#bfb7e6', hemiGround: '#80634f', hemiInt: 0.7,
-    rimColor: '#e398bd', rimInt: 0.42,
-    top: '#424c91', horizon: '#ffad86', bottom: '#8d6262',
-    cloud: '#f6b0ad', cloudInt: 0.42,
-    fog: '#dba18a', fogDensity: 0.0027, exposure: 1.12,
+    sunElev: 13, sunAzim: 307, sunColor: '#ffd3a2', sunInt: 2.85,
+    hemiSky: '#9daecb', hemiGround: '#9b7858', hemiInt: 0.74,
+    rimColor: '#d0b8cb', rimInt: 0.38,
+    top: '#3f597d', horizon: '#eab69c', bottom: '#917a71',
+    cloud: '#ddc0b7', cloudInt: 0.42,
+    fog: '#c3afa8', fogDensity: 0.0025, exposure: 1.12,
     night: 0.2, golden: 1, sunGlow: 1.0, sunDisc: 1.3, stars: 0, envInt: 0.7,
   },
   night: {
     sunElev: 40, sunAzim: 205, sunColor: '#a8bdff', sunInt: 0.56,
-    hemiSky: '#56678e', hemiGround: '#242230', hemiInt: 0.6,
-    rimColor: '#6d8fdb', rimInt: 0.32,
-    top: '#080c20', horizon: '#212e53', bottom: '#0a0f21',
+    hemiSky: '#677999', hemiGround: '#38313a', hemiInt: 0.67,
+    rimColor: '#819ac1', rimInt: 0.32,
+    top: '#0b1425', horizon: '#303e57', bottom: '#121a2b',
     cloud: '#3d4a6f', cloudInt: 0.22,
     fog: '#1a2846', fogDensity: 0.00315, exposure: 1.12,
     night: 1, golden: 0, sunGlow: 0.0, sunDisc: 0.0, stars: 1, envInt: 0.45,
@@ -75,9 +75,12 @@ void main() {
     vec2 uv = d.xz / (0.35 + h) * vec2(2.6, 4.7) + vec2(5.1, 13.4);
     float pattern = 0.7 * cloudNoise(uv) + 0.3 * cloudNoise(uv * 2.2);
     float cloud = smoothstep(0.49, 0.78, pattern) * smoothstep(0.02, 0.24, h);
-    col = mix(col, uCloud + uSunColor * pow(s, 7.0) * uSunGlow * 0.12, cloud * uCloudInt);
+    vec3 cloudLight = uCloud + uSunColor * pow(s, 11.0) * uSunGlow * 0.18;
+    col = mix(col, cloudLight, cloud * uCloudInt);
   }
-  col += uSunColor * (pow(s, 900.0) * 6.0 * uSunDisc + pow(s, 10.0) * 0.45 * uSunGlow + pow(s, 3.0) * 0.12 * uSunGlow);
+  float disc = smoothstep(0.99984, 0.99996, s);
+  float haze = pow(s, 32.0) * 0.22 + pow(s, 11.0) * 0.18 + pow(s, 4.0) * 0.06;
+  col += uSunColor * (disc * 6.0 * uSunDisc + haze * uSunGlow);
   gl_FragColor = vec4(col * uIntensity, 1.0);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -103,6 +106,31 @@ const RAIN_FRAG = /* glsl */`
 uniform vec3 uColor; uniform float uOpacity;
 varying float vAlpha;
 void main() { gl_FragColor = vec4(uColor, uOpacity * vAlpha); }`;
+
+function moonTexture() {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const shading = ctx.createRadialGradient(46, 43, 2, 64, 64, 59);
+  shading.addColorStop(0, '#fff9e8');
+  shading.addColorStop(0.58, '#eae8df');
+  shading.addColorStop(0.91, '#dadce0');
+  shading.addColorStop(1, 'rgba(212,219,231,0)');
+  ctx.fillStyle = shading;
+  ctx.fillRect(0, 0, size, size);
+  const rand = mulberry32(286);
+  ctx.globalCompositeOperation = 'source-atop';
+  for (let i = 0; i < 35; i++) {
+    ctx.fillStyle = i % 4 ? 'rgba(82,90,103,0.055)' : 'rgba(117,112,105,0.13)';
+    ctx.beginPath();
+    ctx.ellipse(18 + rand() * 91, 17 + rand() * 94, 1 + rand() * 11, 1 + rand() * 7, rand() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
 
 export class Environment {
   constructor(renderer, scene) {
@@ -171,8 +199,8 @@ export class Environment {
     scene.add(this.hemi, this.rim);
     scene.fog = new THREE.FogExp2(0xbcd5ec, PRESETS.day.fogDensity);
 
-    this.moon = new THREE.Sprite(new THREE.SpriteMaterial({ color: 0xe6eeff, transparent: true, opacity: 0, depthWrite: false, fog: false }));
-    this.moon.scale.setScalar(70);
+    this.moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: moonTexture(), transparent: true, opacity: 0, depthWrite: false, fog: false }));
+    this.moon.scale.setScalar(28);
     this.celestial.add(this.moon);
 
     // --- rain
