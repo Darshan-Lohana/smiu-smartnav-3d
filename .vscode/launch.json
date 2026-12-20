@@ -2,8 +2,14 @@
   "version": "0.2.0",
   "configurations": [
     {
-      "name": "Open SMIU Navigator offline",
+      "name": "Campus in Edge",
       "type": "msedge",
+      "request": "launch",
+      "file": "${workspaceFolder}/dist/index.html"
+    },
+    {
+      "name": "Campus in Chrome",
+      "type": "chrome",
       "request": "launch",
       "file": "${workspaceFolder}/dist/index.html"
     }
