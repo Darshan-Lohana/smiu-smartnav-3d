@@ -7,7 +7,7 @@
  */
 import * as THREE from 'three';
 import { BUILDINGS, CAMPUS_BOUNDS, EVENTS, TERRAIN } from './campusData.js';
-import { GeoBatch, worldBox, pyramid, scaleUV } from './builderKit.js';
+import { GeoBatch, worldBox, pyramid, archPanel, scaleUV } from './builderKit.js';
 import { mulberry32, makeTextTexture } from './textures.js';
 
 const OUTDOOR = (e) => TERRAIN[e.type].outdoor;
@@ -332,11 +332,10 @@ export function buildGrounds(root, graph, T, pal) {
     for (let k = -8; k <= 8; k++) iron(ring, k * 0.333, 0.47);
     colliders.push({ type: 'box', x0: sx * 7.6 - 1.3, x1: sx * 7.6 + 1.3, z0: CZ1 - 1.3, z1: CZ1 + 1.3 });
   }
-  P.box('sandstone', 13.0, 1.3, 1.0, 0, 6.0, CZ1);
+  P.add('sandstone', archPanel(13, 6.65, 1, 12.5, 0.15, 0.5), { y: 0.65, z: CZ1 });
   P.box('trim', 13.4, 0.25, 1.2, 0, 7.3, CZ1);
-  P.box('sandstone', 3.2, 2.8, 3.0, 12.5, 0, 63);
+  // The furnished, open-entry booth is assembled in campusDetails.js.
   P.box('trim', 3.8, 0.3, 3.6, 12.5, 2.8, 63);
-  colliders.push({ type: 'box', x0: 10.6, x1: 14.4, z0: 61.2, z1: 64.8 });
   // staff gate pillars
   for (const z of [38.3, 49.7]) { P.box('sandstone', 1.6, 4.2, 1.6, CX1, 0, z); P.add('roof', pyramid(1.8, 1.2), { x: CX1, y: 4.2, z }); }
   // fountain on the west lawn
@@ -361,12 +360,13 @@ export function buildGrounds(root, graph, T, pal) {
       const t0 = run, t1 = endT;
       const ax = x0 + (x1 - x0) * t0, az = z0 + (z1 - z0) * t0, bx = x0 + (x1 - x0) * t1, bz = z0 + (z1 - z0) * t1;
       const l = Math.hypot(bx - ax, bz - az);
+      if (l > 1) colliders.push({type:'box', x0: Math.min(ax,bx)-(ax===bx?0.4:0), x1: Math.max(ax,bx)+(ax===bx?0.4:0), z0: Math.min(az,bz)-(az===bz?0.4:0), z1: Math.max(az,bz)+(az===bz?0.4:0), y0:0, y1:0.9});
       if (l > 1) P.add('hedge', worldBox(l, 0.9, 0.8), { x: (ax + bx) / 2, y: 0.45, z: (az + bz) / 2, ry: Math.atan2(-(bz - az), bx - ax) });
       run = null;
     };
     for (let i = 0; i <= steps; i++) {
       const t = i / steps, x = x0 + (x1 - x0) * t, z = z0 + (z1 - z0) * t;
-      const blocked = nearPath(x, z, 0.6) || Math.hypot(x, z - 14) < 11;
+      const blocked = nearPath(x, z, 1.5) || Math.hypot(x, z - 14) < 11;
       if (blocked) flush(t); else if (run === null) run = t;
     }
     flush(1);
@@ -380,13 +380,34 @@ export function buildGrounds(root, graph, T, pal) {
     const a = Math.PI / 4 + (k * Math.PI) / 2;
     P.add('flowers', new THREE.CylinderGeometry(1.4, 1.5, 0.45, 14), { x: Math.cos(a) * 12.8, y: 0.22, z: 14 + Math.sin(a) * 12.8 });
   }
+  // Bougainvillea borders either side of the gate path.
+  const petals = new THREE.IcosahedronGeometry(0.21, 0);
+  const flowers = mulberry32(1885);
+  for (const side of [-1, 1]) {
+    for (const z of [54, 55, 56, 57]) {
+      const x = side * 5.9;
+      P.box('hedge', 0.78, 0.52, 1.03, x, 0, z);
+      for (let i = 0; i < 8; i++) {
+        P.add('flowers', petals, { x: x + flowers() - 0.5, y: 0.46 + flowers() * 0.21, z: z + flowers() - 0.5, ry: i });
+      }
+    }
+  }
   // benches beside walkways
   const bench = (x, z, ry) => {
+    const w = ry % Math.PI ? 0.27 : 0.91, d = ry % Math.PI ? 0.91 : 0.27;
+    colliders.push({ type: 'box', x0:x-w, x1:x+w, z0:z-d, z1:z+d, y0:0, y1:1.04 });
     P.add('wood', worldBox(1.8, 0.08, 0.5), { x, y: 0.48, z, ry });
-    P.add('wood', worldBox(1.8, 0.45, 0.06), { x: x - Math.sin(ry) * 0.24, y: 0.78, z: z - Math.cos(ry) * 0.24, ry });
+    for (const y of [0.63,0.79,0.95]) {
+      P.add('wood', worldBox(1.8, 0.125, 0.06), { x: x - Math.sin(ry)*0.24, y, z: z - Math.cos(ry)*0.24, ry });
+    }
+    for (const offset of [-0.73, 0.73]) {
+      P.add('darkMetal', worldBox(0.065, 0.54, 0.07), {
+        x: x + Math.cos(ry)*offset - Math.sin(ry)*0.25, y: 0.74,
+        z: z - Math.sin(ry)*offset - Math.cos(ry)*0.25, ry });
+    }
     for (const s of [-0.75, 0.75]) P.add('darkMetal', worldBox(0.08, 0.46, 0.45), { x: x + Math.cos(ry) * s, y: 0.23, z: z - Math.sin(ry) * s, ry });
   };
-  [[-4.5, 30, 0], [4.5, 30, Math.PI], [-12, 10.5, Math.PI / 2], [12, 17.5, -Math.PI / 2], [57, -3, 0], [67, -3, 0],
+  [[-4.5, 30, 0], [4.5, 30, Math.PI], [-12, 10.5, Math.PI / 2], [12, 17.5, -Math.PI / 2], [54, -3, 0], [67, -3, 0],
     [-58, -36, Math.PI / 2], [-35, 40, -Math.PI / 2], [-4.5, 50, 0], [4.5, 50, Math.PI], [28, -9.5, Math.PI], [-28, -9.5, Math.PI]]
     .forEach(([x, z, r]) => bench(x, z, r));
 
@@ -399,20 +420,26 @@ export function buildGrounds(root, graph, T, pal) {
     for (let i = 1; i <= n; i++) {
       const t = i / (n + 1), side = (i + edge.id) % 2 ? 1 : -1;
       const x = a.x + (b.x - a.x) * t - uz * 2.4 * side, z = a.z + (b.z - a.z) * t + ux * 2.4 * side;
-      if (inBuilding(x, z, 1.5) || lampPos.some((p) => Math.hypot(p.x - x, p.z - z) < 9)) continue;
+      if ((Math.abs(x) < 4 && z > 52) || inBuilding(x, z, 1.5) || lampPos.some((p) => Math.hypot(p.x - x, p.z - z) < 9)) continue;
       lampPos.push({ x, z });
     }
   }
   for (const [x, z] of [[-8.5, 56], [8.5, 56], [-8, 8], [8, 20], [-64, -28], [-68, -28], [56, -12], [68, -12], [-41, 47], [-41, 39]]) {
     if (!lampPos.some((p) => Math.hypot(p.x - x, p.z - z) < 5)) lampPos.push({ x, z });
   }
-  const pole = new THREE.CylinderGeometry(0.07, 0.11, 4.6, 8);
-  const lampHead = new THREE.SphereGeometry(0.3, 12, 8);
+  const pole = new THREE.CylinderGeometry(0.055, 0.085, 4.6, 8);
+  const lampHead = new THREE.CylinderGeometry(0.285, 0.19, 0.53, 4);
   const L = new GeoBatch();
   for (const p of lampPos) {
     L.add('darkMetal', pole, { x: p.x, y: 2.3, z: p.z });
     L.add('darkMetal', new THREE.CylinderGeometry(0.22, 0.28, 0.5, 8), { x: p.x, y: 0.25, z: p.z });
-    L.add('darkMetal', new THREE.CylinderGeometry(0.34, 0.2, 0.18, 10), { x: p.x, y: 4.85, z: p.z });
+    L.add('darkMetal', new THREE.ConeGeometry(0.39, 0.32, 4), { x: p.x, y: 5.04, z: p.z });
+    L.add('darkMetal', new THREE.CylinderGeometry(0.245, 0.11, 0.17, 4), { x: p.x, y: 4.29, z: p.z });
+    for (let i = 0; i < 4; i++) {
+      const angle = i * Math.PI / 2;
+      L.add('darkMetal', pole, { x: p.x + Math.sin(angle)*0.236, y: 4.62, z: p.z + Math.cos(angle)*0.236,
+        sx: 0.24, sy: 0.13, sz: 0.24, rx: 0.17 * Math.cos(angle), rz: -0.17 * Math.sin(angle) });
+    }
     L.add('bulb', lampHead, { x: p.x, y: 4.62, z: p.z });
     colliders.push({ type: 'circle', x: p.x, z: p.z, r: 0.3 });
   }
@@ -455,7 +482,22 @@ export function buildGrounds(root, graph, T, pal) {
   /* ---- trees ---- */
   const TB = new GeoBatch();
   const treeSpots = [];
+  // Reuse the glow mask as soft tree shade in one call for the entire campus.
+  const shade = new GeoBatch();
+  const shadePlane = new THREE.PlaneGeometry(1, 1);
+  for (const { x, z } of lampPos) {
+    shade.add('shade', shadePlane, { x, y: 0.055, z, sx: 1.7, sy: 1.3, rx: -Math.PI / 2 });
+    shade.add('shade', shadePlane, { x: x - 1.16, y: 0.054, z: z - 1.52, sx: 0.46, sy: 6,
+      rx: -Math.PI / 2, rz: 0.65 });
+  }
+  const canopyShade = (x, z, y, size) => {
+    for (const scale of [0.28, 1]) {
+      shade.add('shade', shadePlane, { x: x - scale * 1.8, y: y + 0.056, z: z - scale,
+        rx: -Math.PI / 2, sx: size * scale, sy: size * scale * 0.83 });
+    }
+  };
   const addPalm = (x, z) => {
+    canopyShade(x, z, 0, 9);
     const g = palmGeometries(rand), ry = rand() * Math.PI * 2;
     TB.add('palmTrunk', g.trunk, { x, z, ry });
     g.fronds.forEach((f, i) => TB.add(i % 3 === 0 ? 'palmCrown' : 'palmLeaf', f, { x, z, ry }));
@@ -463,13 +505,14 @@ export function buildGrounds(root, graph, T, pal) {
     colliders.push({ type: 'circle', x, z, r: 0.45 });
   };
   const addNeem = (x, z, s = 1, y = 0) => {
+    canopyShade(x, z, y, 13 * s);
     const g = neemGeometries(rand), ry = rand() * Math.PI * 2;
     g.branches.forEach((branch) => TB.add('trunk', branch, { x, y, z, ry, sx: s, sy: s, sz: s }));
     g.leaves.forEach((leaf) => TB.add('neemLeaf', leaf, { x, y, z, ry, sx: s, sy: s, sz: s }));
     treeSpots.push({ x, z });
     colliders.push({ type: 'circle', x, z, r: 0.55 * s });
   };
-  for (let z = 22; z <= 54; z += 6.5) if (Math.abs(z - 42) > 4) { addPalm(-4.6, z); addPalm(4.6, z); }
+  for (let z = 22; z <= 54; z += 6.5) if (Math.abs(z - 42) > 4) { const row = z === 35 ? 33.2 : z; addPalm(-4.6, row); addPalm(4.6, row); }
   for (const x of [-34, -26, -18, 18, 26, 34]) addPalm(x, -19.5);
   [[-9, 62], [9, 62], [-56, -27], [-76, -27], [48, -1], [-14, 59], [14, 59]].forEach(([x, z]) => addPalm(x, z));
   [[-14, -46, 0.6], [14, -36.5, 0.6], [66, -4.5, 0], [-70, 18, 0], [-80, -10, 0]].forEach(([x, z, y]) => addNeem(x, z, 1.05, y));
@@ -486,6 +529,8 @@ export function buildGrounds(root, graph, T, pal) {
       addNeem(x, z, 0.85 + rand() * 0.4);
     }
   }
+  const shadeMat = new THREE.MeshBasicMaterial({ map: T.glow, color: 0x152118, transparent: true, depthWrite: false });
+  group.add(shade.build({ shade: shadeMat }, { noShadow: ['shade'], noReceive: ['shade'] }));
   group.add(TB.build(M, { name: 'Trees' }));
 
   /* ---- static props batch ---- */
@@ -533,9 +578,9 @@ export function buildGrounds(root, graph, T, pal) {
     signs.push(m);
     return m;
   };
-  const gateOpts = { width: 1024, height: 128, bg: '#1d3b2a', fg: '#f7f0dc', border: '#d8b25a', font: 'bold 50px Georgia, serif', subFont: 'bold 30px Georgia, serif' };
-  sign(['SINDH MADRESSATUL ISLAM UNIVERSITY', 'KARACHI · ESTD. 1885'], 12.4, 1.2, gateOpts, [0, 6.65, CZ1 + 0.52]);
-  sign(['SINDH MADRESSATUL ISLAM UNIVERSITY', 'WELCOME'], 12.4, 1.2, gateOpts, [0, 6.65, CZ1 - 0.52], Math.PI);
+  const gateOpts = { width: 1024, height: 128, bg: '#651e29', fg: '#f7f0dc', border: '#e3c9a5', font: 'bold 50px Georgia, serif', subFont: 'bold 30px Georgia, serif' };
+  sign('SMIU', 4.65, 0.94, { ...gateOpts, width: 512, font: 'bold 98px Georgia, serif' }, [0, 7.35, CZ1 + 0.65]);
+  sign('SMIU', 4.65, 0.94, { ...gateOpts, width: 512, font: 'bold 98px Georgia, serif' }, [0, 7.35, CZ1 - 0.65], Math.PI);
   const roadOpts = { width: 512, height: 96, bg: '#14532d', fg: '#ffffff', border: '#ffffff', font: 'bold 40px "Segoe UI", Arial, sans-serif' };
   sign('AIWAN-E-TIJARAT ROAD', 5.2, 1.0, roadOpts, [-16, 2.8, 73.4]);
   sign('I.I. CHUNDRIGAR RD', 5.2, 1.0, { ...roadOpts, arrow: 'right' }, [16, 2.8, 73.4]);
@@ -562,12 +607,12 @@ export function buildGrounds(root, graph, T, pal) {
   const texCache = new Map();
   const fingerTex = (label, dir) => {
     const k = label + dir;
-    if (!texCache.has(k)) texCache.set(k, makeTextTexture(label, { width: 384, height: 72, bg: '#1d3b2a', fg: '#fff7e0', border: '#d8b25a', font: 'bold 34px "Segoe UI", Arial, sans-serif', arrow: dir }));
+    if (!texCache.has(k)) texCache.set(k, makeTextTexture(label, { width: 384, height: 72, bg: '#651e29', fg: '#fff7e0', border: '#e3c9a5', font: 'bold 34px "Segoe UI", Arial, sans-serif', arrow: dir }));
     return texCache.get(k);
   };
   for (const [nodeId, labels] of Object.entries(posts)) {
     const n = graph.node(nodeId);
-    const px = n.x + 3.0, pz = n.z + 3.0;
+    const px = n.x + (nodeId === 'GATE_PLAZA' ? 5.8 : 3), pz = n.z + 3;
     const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 3.6, 8), postMat);
     post.position.set(px, 1.8, pz);
     post.castShadow = true;
@@ -690,8 +735,9 @@ export function buildGrounds(root, graph, T, pal) {
       M.bulb.emissiveIntensity = 0.14 + n * 3.4 + g * 0.42;
       glowMat.opacity = Math.min(0.8, n * 0.74 + g * 0.12);
       poolMat.opacity = n * 0.5 + g * 0.08;
-      pointLights.forEach((l) => { l.intensity = n * 22 + g * 3; });
-      floods.forEach((s) => { s.intensity = n * 650; });
+      shadeMat.opacity = (state.high ? 0.21 : 0.56) * (1 - n * 0.7);
+      pointLights.forEach((l) => { l.visible = state.high; l.intensity = n * 22 + g * 3; });
+      floods.forEach((s) => { s.visible = state.high; s.intensity = n * 650; });
       for (const k of keys) M[k].emissiveIntensity = n * 1.1 + g * 0.18;
       headMat.emissiveIntensity = 0.2 + n * 2.5;
       tailMat.emissiveIntensity = 0.2 + n * 1.5;

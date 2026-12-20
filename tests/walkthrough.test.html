@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<title>SMIU walkthrough checks</title>
+<style>body{margin:4vw;background:#fcfaf4;color:#162c40;font:17px system-ui}iframe{width:100%;height:60vh;border:0}pre{white-space:pre-wrap}</style>
+<h1>SMIU walkthrough checks</h1>
+<pre id="report">Opening the campus…</pre>
+<iframe src="../index.html?test=1" title="Campus walkthrough"></iframe>
+<script>
+function checkWalkthrough(app) {
+  const { graph, character, campus } = app;
+  const world = campus.world;
+  if (!world) throw Error('This test needs WebGL 2. The app is using the 2D map.');
+  const checks = {routes:0, doorways:0, stairs:0, rooms:0, obstacles:0};
+  const assert = (ok, message) => { if (!ok) throw Error(message); };
+  const p = character.position;
+  for (const edge of graph.edges) {
+    for (const [from, to] of [[edge.a,edge.b], [edge.b,edge.a]]) {
+      const label = from + ' → ' + to;
+      character.teleportToNode(from);
+      character.timeScale = 5;
+      character.setManualInput(0,0,false);
+      character.followPath([from,to]);
+      assert(character.route, 'Could not start ' + label);
+      assert(character.route.pts.length === graph.edgePolyline(edge,from).length,'Unplanned detour on ' + label);
+      for (let j=0; j<550 && character.isWalking; j++) {
+        character.update(.055,Math.PI);
+        assert(!world.blocked(p.x,p.y,p.z), 'Overlap on ' + label);
+      }
+      assert(!character.isWalking && character.currentNode===to,'Did not reach ' + to);
+      checks.routes++;
+      if (edge.type!=='stairs' && !edge.doorway) continue;
+      character.teleportToNode(from);
+      character.timeScale = 1;
+      character.setManualInput(1,0,false);
+      for(const point of graph.edgePolyline(edge, from).slice(1)) {
+        for(let i=0;i<240 && Math.hypot(point.x-p.x,point.z-p.z)>.052;i++) {
+          character.update(1/60,Math.atan2(point.x-p.x,point.z-p.z));
+        }
+        assert(Math.hypot(point.x-p.x,point.z-p.z)<.08 && Math.abs(point.y-p.y)<.24,'Manual walk failed on ' + label);
+      }
+      checks[edge.type==='stairs'?'stairs':'doorways']++;
+    }
+  }
+  character.setManualInput(0,0,false);
+  for (const [id,,dx,dz,x,z] of world.views) {
+    const node = graph.node(id);
+    assert(!world.blocked(x??node.x,node.y,z??node.z),'Blocked tour stop ' + id);
+    assert(dx || dz,'Invalid camera heading');
+    checks.rooms++;
+  }
+  for (const [x,y,z,dx,dz,limit] of [
+    [62,.5,-23,1,0,77.56],[52,.5,-29,0,-1,31.55],[-61,.45,-56.5,1,0,-60.2],
+    [7,0,63,1,0,13.7],[-53,.3,32,-1,0,55],[31,.6,-37.5,1,0,35.55],[-56,.2,0,-1,0,61.1]
+  ]) {
+    p.set(x,y,z);
+    character.timeScale=6;
+    character.setManualInput(1,0,true);
+    for(let i=0;i<18;i++) {
+      character.update(.071,Math.atan2(dx,dz));
+      assert(!world.blocked(p.x,p.y,p.z),'Obstacle penetration');
+    }
+    assert(p.x*dx+p.z*dz<limit,'Passed through obstacle');
+    checks.obstacles++;
+  }
+  const origin=character.headPosition.set(62,2.12,-22);
+  const eye=origin.clone().set(62,2.12,-19);
+  world.clipCamera(origin,eye);
+  assert(eye.z===-19,'Camera blocked inside open door');
+  origin.x=eye.x=65;
+  world.clipCamera(origin,eye);
+  assert(eye.z<-21,'Camera crossed Talpur wall');
+  character.timeScale=1;
+  character.setManualInput(0,0,false);
+  character.teleportToNode('GATE');
+  return checks;
+}
+const report=document.getElementById('report');
+const frame=document.querySelector('iframe');
+let attempts=0;
+const wait=setInterval(()=>{
+  try{
+    const win=frame.contentWindow;
+    if(!win.__SMIU_READY){
+      if (++attempts>450)throw Error('Campus startup timed out. Open this test on the Vite server.');
+      return;
+    }
+    clearInterval(wait);
+    const checks=checkWalkthrough(win.app);
+    document.title='PASS · SMIU';
+    report.textContent='PASS  '+JSON.stringify(checks);
+  } catch(error) {
+    clearInterval(wait);
+    document.title='FAIL · SMIU';
+    report.textContent=error.message;
+  }
+},200);
+</script>
+</html>

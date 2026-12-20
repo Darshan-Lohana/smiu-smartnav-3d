@@ -5,11 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AI-Powered Smart Uni Assistant — SMIU 3D Campus Navigator</title>
 <meta name="description" content="Three.js campus navigator visualising BFS, DFS, UCS, Greedy and A* search on a 3D model of the SMIU campus.">
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 
 </head>
 <body>
+<div id="collisionNote" hidden role="status"></div>
 <div id="viewport"></div>
+<div id="mapStatus" hidden role="status"></div>
 
 <!-- ================= Loader / error screen ================= -->
 <div id="loader">
@@ -26,40 +29,56 @@
 <!-- ================= Top bar ================= -->
 <header id="topbar" class="glass">
   <div class="brand">
-    <div class="logo">S</div>
+    <svg class="logo" viewBox="0 0 52 46" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+      <path d="M1 43h50M4 43V23h16V11l6-8 6 8v12h16v20M20 11h12M20 23v20m12-20v20M4 31h44M26 3V0"/>
+      <circle cx="26" cy="17" r="3.2"/><path d="M8 43v-6a3 3 0 0 1 6 0v6m9 0v-6a3 3 0 0 1 6 0v6m9 0v-6a3 3 0 0 1 6 0v6"/>
+    </svg>
     <div>
-      <div class="title">Smart Uni Assistant <span class="accent">· SMIU 3D Campus Navigator</span></div>
-      <div class="subtitle">State-space search lab · BFS · DFS · UCS · Greedy · A*</div>
+      <div class="title">SMIU <span>3D Campus Navigator</span></div>
+      <div class="subtitle">Sindh Madressatul Islam University</div>
     </div>
   </div>
   <div class="top-controls">
     <div class="seg" id="todSeg" title="Time of day (T)">
-      <button data-tod="day" class="active">☀️ Day</button>
-      <button data-tod="golden">🌇 Golden</button>
-      <button data-tod="night">🌙 Night</button>
+      <button data-tod="day" class="active">Day</button>
+      <button data-tod="golden">Golden</button>
+      <button data-tod="night">Night</button>
     </div>
     <div class="seg" id="camSeg" title="Camera (1/2/V)">
-      <button data-cam="third">🧍 3rd Person</button>
-      <button data-cam="drone" class="active">🚁 Drone</button>
-      <button data-cam="first">👁 First Person</button>
+      <button data-cam="third">Third person</button>
+      <button data-cam="drone" class="active">Drone</button>
+      <button data-cam="first">First person</button>
     </div>
     <div class="seg toggles">
-      <button id="tgGraph" class="active" title="Graph overlay (G)">🕸 Graph</button>
-      <button id="tgLabels" class="active" aria-pressed="true" aria-keyshortcuts="L" title="Show or hide scene labels (L)">🏷 Labels ON</button>
-      <button id="tgXray" title="X-ray buildings (X)">🔍 X-Ray</button>
-      <button id="tgFx" class="active" title="Bloom & shadows quality">✨ FX</button>
+      <button id="tgMap" title="Use the 2D map without graphics acceleration">2D map</button>
+      <button id="tgGraph" class="active" title="Graph overlay (G)">Graph</button>
+      <button id="tgLabels" class="active" aria-pressed="true" aria-keyshortcuts="L" title="Show or hide scene labels (L)">Labels</button>
+      <button id="tgXray" title="X-ray buildings (X)">X-ray</button>
+      <button id="tgFx" aria-label="High graphics" aria-pressed="false" title="Switch between Lite (30 fps) and High (shadows and bloom)">⚡ Lite</button>
       <button id="btnCleanView" title="Hide interface for an unobstructed campus view (C)" aria-keyshortcuts="C">Clean view</button>
-      <button id="btnHelp" title="Help (H)">❔</button>
+      <button id="btnHelp" title="Help (H)">?</button>
     </div>
   </div>
 </header>
+<nav id="tourBar" hidden aria-label="Campus tour">
+  <button id="tourPrev" aria-label="Previous stop">‹</button>
+  <div aria-live="polite"><small id="tourCount"></small><strong id="tourTitle"></strong></div>
+  <button id="tourNext" aria-label="Next stop">›</button>
+  <button id="tourPhoto" title="Save campus postcard" aria-label="Save campus postcard">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 6h4l2-3h6l2 3h4a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1Z"/><circle cx="12" cy="12.5" r="4"/></svg>
+  </button>
+</nav>
 <button id="btnExitCleanView" class="glass" hidden>Exit clean view</button>
 
 <!-- ================= Left panel: mission control ================= -->
 <aside id="leftPanel" class="glass panel">
   <button class="collapse" data-target="leftPanel" title="Collapse">⟨</button>
+  <div class="visitRoom">
+    <label for="exploreRoom">Interior tour</label>
+    <select id="exploreRoom"><option value="">Visit a room…</option></select>
+  </div>
   <section id="vueMission">
-    <h2>🧭 Mission Control</h2>
+    <h2>Mission Control</h2>
     <label class="field"><span>Initial State <b class="c-start">S₀</b></span>
       <div class="row"><select @change="setStart($event)" id="startSel"></select><button id="btnHere" @click="usePosition" class="icon" title="Use the avatar's current position">📍</button></div>
     </label>
@@ -82,14 +101,14 @@
       <button id="btnStep" @click="step" title="Step one expansion (N)">⏭ Step</button>
       <button id="btnPause" @click="pause" title="Pause / resume (Space)">⏸ Pause</button>
       <button id="btnReset" @click="reset" title="Reset (R)">⟲ Reset</button>
-      <button id="btnWalk" @click="walk" class="go">🚶 Walk Path</button>
+      <button id="btnWalk" @click="walk" class="go">Walk path</button>
       <button id="btnStopWalk" @click="stop">⏹ Stop</button>
     </div>
     <div class="checks">
-      <label><input type="checkbox" id="chkAvoidStairs" :checked="stepFree" @change="setStepFree($event)"> ♿ Step-free</label>
+      <label><input type="checkbox" id="chkAvoidStairs" :checked="stepFree" @change="setStepFree($event)"> Step-free</label>
       <label><input type="checkbox" id="chkAutoWalk" @change="setAutoWalk($event)" checked> Auto-walk</label>
-      <label><input type="checkbox" id="chkRun" @change="setRun($event)"> 🏃 Run</label>
-      <label><input type="checkbox" id="chkFollow" @change="setFollow($event)" checked> Drone follows</label>
+      <label><input type="checkbox" id="chkRun" @change="setRun($event)"> Run</label>
+      <label class="drone-follow"><input type="checkbox" id="chkFollow" @change="setFollow($event)" checked> Drone follows</label>
     </div>
     <label class="field"><span>Walk speed <b id="walkVal">{{ walkSpeed }}×</b></span>
       <input id="walkSpeed" @input="setWalkSpeed($event)" type="range" min="1" max="6" step="1" value="1">
@@ -102,11 +121,11 @@
     </details>
   </section>
   <section>
-    <h2>⚡ Event Simulator</h2>
+    <h2>Event Simulator</h2>
     <div id="eventList" class="events"></div>
   </section>
   <section>
-    <h2>📡 Live Telemetry</h2>
+    <h2>Live Telemetry</h2>
     <div class="telemetry" id="telemetry">
       <div><span>Status</span><b id="tStatus">Idle</b></div>
       <div><span>Expanded</span><b id="tExpanded">0</b></div>
@@ -123,13 +142,30 @@
 <aside id="rightDrawer" class="glass panel">
   <button class="collapse" data-target="rightDrawer" title="Collapse">⟩</button>
   <nav class="tabs">
-    <button data-tab="tabFormal" class="active">📐 Formalism</button>
-    <button data-tab="tabTree">🌳 Search Tree</button>
-    <button data-tab="tabBench">📊 Benchmark</button>
-    <button data-tab="tabRoute">↗ Directions</button>
+    <button data-tab="tabRoute" class="active">Route</button>
+    <button data-tab="tabFormal">Model</button>
+    <button data-tab="tabTree">Tree</button>
+    <button data-tab="tabBench">Compare</button>
   </nav>
-  <div id="tabFormal" class="tab active"></div>
-  <section id="tabRoute" class="tab">
+  <div id="tabFormal" class="tab"></div>
+  <section id="tabRoute" class="tab active">
+    <h2 id="mapHeading">Campus map</h2>
+    <svg id="campusMap" viewBox="-99 -81 198 164" role="img" aria-label="Campus map, north up. Blue shows your location and pink marks your destination.">
+      <rect x="-92" y="-74" width="184" height="148" fill="#93b58a" stroke="#e6dac1" stroke-width="3"/>
+      <g fill="none" stroke="#f3e8cf" stroke-width="2.9" id="mapWalks"></g>
+      <g id="mapBuildings" fill="#b57355" stroke="#ffe8c5" stroke-width="1"></g>
+      <circle cx="-20" cy="2" r="5" fill="#5bacc0" stroke="white"/>
+      <path d="M82 -53l3 -10 3 10 -3 -2z" fill="#102438"/>
+      <g id="mapNames" fill="#fff" text-anchor="middle" font-size="6.4" font-weight="bold" stroke="#243147" stroke-width="1.8" paint-order="stroke">
+        <text x="-66" y="-51">IT Tower</text><text y="-39">Main Building</text>
+        <text x="62" y="-25">Talpur</text><text x="-56" y="2">Cafeteria</text>
+        <text x="-65" y="46">Library</text><text y="65">Main Gate</text><text x="85" y="-65">N</text>
+      </g>
+      <polyline id="mapPath" fill="none" stroke="#38ff52" stroke-width="2.8" stroke-linejoin="round"/>
+      <circle id="mapGoal" r="3.4" fill="#df239d" stroke="white" stroke-width="1.4"/>
+      <circle id="mapPlayer" r="3.1" fill="#006edb" stroke="white" stroke-width="1.4"/>
+    </svg>
+    <div class="map-key"><span>You</span><span>Destination</span></div>
     <div id="vueRoute">
       <h2>Route directions</h2>
       <p v-if="route.status === 'idle'" class="muted">Run a search to see your route here.</p>
@@ -153,7 +189,7 @@
   </section>
   <div id="tabTree" class="tab">
     <div class="tree-tools">
-      <span class="legend-inline"><i style="--c:#00e5ff"></i>root <i style="--c:#ffb300"></i>frontier <i style="--c:#ff2d55"></i>expanded <i style="--c:#00ff88"></i>path <i style="--c:#ff3df2"></i>goal</span>
+      <span class="legend-inline"><i style="--c:#00e5ff"></i>root <i style="--c:#ffb300"></i>frontier <i style="--c:#ff2d55"></i>expanded <i style="--c:#6bef38"></i>path <i style="--c:#ff3df2"></i>goal</span>
       <button id="treeFit" class="small-btn">Fit</button>
     </div>
     <div class="tree-wrap"><canvas id="treeCanvas"></canvas><div id="treeTip" class="tip" hidden></div></div>
@@ -178,14 +214,14 @@
 <div id="assistant" class="glass">
   <div id="chatLog"></div>
   <div class="chips" id="chips">
-    <button>Take me to my AI Lab in IT-201</button>
-    <button>Where is Sir Shahnawaz Bhutto Auditorium?</button>
+    <button>Take me to IT-201</button>
+    <button>Where is the auditorium?</button>
     <button>Find fastest route from Talpur House to IT-201 avoiding stairs</button>
     <button>Compare A* vs BFS to Library</button>
   </div>
   <form id="chatForm" autocomplete="off">
     <button type="button" id="btnMic" class="icon" title="Voice command">🎙</button>
-    <input id="chatInput" placeholder="Ask the Smart Uni Assistant… e.g. “Take me to the Jinnah Museum”">
+    <input id="chatInput" placeholder="Ask the campus assistant…">
     <button type="button" id="btnVoice" class="icon" title="Spoken replies on/off">🔈</button>
     <button type="submit" class="primary">Ask</button>
   </form>
@@ -194,7 +230,7 @@
 <div id="legend" class="glass">
   <div><i style="--c:#00e5ff"></i>Initial S₀</div><div><i style="--c:#ff3df2"></i>Goal S<sub>G</sub></div>
   <div><i style="--c:#ffb300"></i>Frontier</div><div><i style="--c:#ff2d55"></i>Explored</div>
-  <div><i style="--c:#00ff88"></i>Final path</div><div><i style="--c:#ff8a3d"></i>Congested edge</div>
+  <div><i style="--c:#6bef38"></i>Final path</div><div><i style="--c:#ff8a3d"></i>Congested edge</div>
 </div>
 
 <div id="contextMenu" class="glass" hidden></div>
@@ -208,7 +244,7 @@
     <div class="help-grid">
       <div><h3>Search</h3><p>Pick S₀ and S<sub>G</sub> (or click any glowing node / building in 3D), choose an algorithm and press <kbd>▶ Run</kbd>. Watch the frontier (amber) and explored set (red) flood the campus, then the avatar walks the emerald path.</p></div>
       <div><h3>Keys</h3><p><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> cameras · <kbd>V</kbd> first person · <kbd>W A S D</kbd>/arrows walk · <kbd>Shift</kbd> run · <kbd>Space</kbd> pause · <kbd>N</kbd> step · <kbd>R</kbd> reset · <kbd>G</kbd> graph · <kbd>L</kbd> labels · <kbd>X</kbd> x-ray · <kbd>T</kbd> time of day · <kbd>Enter</kbd> chat</p></div>
-      <div><h3>Assistant</h3><p>Type or speak: “Take me to my AI Lab in IT-201”, “Compare A* vs BFS to Library”, “Find fastest route from Talpur House to IT-201 avoiding stairs”, “Night mode”, “Start rain”.</p></div>
+      <div><h3>Assistant</h3><p>Type or speak: “Take me to IT-201”, “Compare A* vs BFS to Library”, “Find fastest route from Talpur House to IT-201 avoiding stairs”, “Night mode”, “Start rain”.</p></div>
       <div><h3>Events</h3><p>Toggle Convocation crowd, Lunch rush, Rain or Elevator outage to re-weight edges c(s,a,s′) — UCS & A* reroute live.</p></div>
     </div>
     <p class="muted small">The campus layout is a stylised, scaled model built for an AI-search lab; it is not an official SMIU map.</p>
@@ -216,7 +252,7 @@
 </div>
 
 <script>
-  // Friendly diagnostics if ES modules / CDN cannot load (e.g. opened via file://)
+  // Keep startup errors readable even before Vue mounts.
   window.__smiuFail = function (msg) {
     var e = document.getElementById('loaderError');
     e.hidden = false;
@@ -225,12 +261,13 @@
   };
   setTimeout(function () {
     if (!window.__SMIU_READY && !window.__SMIU_LOADING) {
-      window.__smiuFail(location.protocol === 'file:'
-        ? '<b>ES modules are blocked on file://</b><br>Serve the folder over HTTP, e.g. run <code>start.bat</code> on Windows or follow the instructions in <code>README.md</code>.'
-        : '<b>The campus navigator could not load.</b><br>Reload the page or check the project setup in README.md.');
+      window.__smiuFail('Please extract the entire ZIP and open index.html in Chrome or Edge.');
     }
   }, 9000);
 </script>
-<script type="module" src="./js/main.js"></script>
+<script id="static-entry">
+  // Double-click and Live Server both use the compiled offline page.
+  location.replace('./dist/index.html' + location.search + location.hash);
+</script>
 </body>
 </html>

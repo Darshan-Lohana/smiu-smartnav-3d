@@ -1,26 +1,25 @@
 /* SMIU 3D Campus Navigator — dark glassmorphism university theme */
 :root {
-  --glass: rgba(14, 21, 38, 0.62);
+  --glass: rgba(19, 38, 59, .966);
   --glass-2: rgba(255, 255, 255, 0.06);
   --line: rgba(255, 255, 255, 0.12);
   --text: #e6edf9;
   --muted: #9aa9c4;
   --accent: #38bdf8;
-  --start: #00e5ff; --goal: #ff3df2; --frontier: #ffb300; --explored: #ff2d55; --path: #00ff88; --gold: #ffd24a;
-  --radius: 16px;
+  --start: #00e5ff; --goal: #ff3df2; --frontier: #ffb300; --explored: #ff2d55; --path: #6bef38; --gold: #ffd24a;
+  --radius: 10px;
   --left-w: 300px;
-  --right-w: 400px;
+  --right-w: 328px;
   font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #070b14; color: var(--text); font-size: 13px; }
 button, input, select { font: inherit; color: inherit; }
 #viewport { position: fixed; inset: 0; }
-#viewport canvas { display: block; outline: none; }
+#viewport canvas { width: 100%; height: 100%; display: block; outline: none; }
 .glass {
   background: var(--glass);
-  backdrop-filter: blur(16px) saturate(150%);
-  -webkit-backdrop-filter: blur(16px) saturate(150%);
+
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
@@ -38,8 +37,8 @@ button { background: var(--glass-2); border: 1px solid var(--line); border-radiu
 button:hover { background: rgba(255,255,255,.12); border-color: rgba(255,255,255,.25); }
 button:active { transform: translateY(1px); }
 button.active { background: rgba(56,189,248,.22); border-color: rgba(56,189,248,.65); color: #fff; }
-button.primary { background: linear-gradient(135deg, #0ea5e9, #6366f1); border-color: transparent; font-weight: 600; }
-button.go { background: linear-gradient(135deg, #10b981, #059669); border-color: transparent; font-weight: 600; }
+button.primary { background: #00765a; border-color: transparent; font-weight: 600; }
+button.go { background: #224d74; border-color: transparent; font-weight: 600; }
 button.icon { padding: 6px 9px; }
 button:disabled { opacity: .45; cursor: not-allowed; }
 .small-btn { padding: 4px 9px; font-size: 12px; }
@@ -47,12 +46,12 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 /* ---------- top bar ---------- */
 #topbar { position: fixed; top: 10px; left: 10px; right: 10px; height: 56px; display: flex; align-items: center; justify-content: space-between; padding: 0 12px; z-index: 20; gap: 10px; }
 .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.logo { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; font-weight: 800; font-size: 18px; background: linear-gradient(135deg, #b45309, #7c2d12); box-shadow: 0 0 0 2px rgba(255,210,74,.5); flex: none; }
-.title { font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.logo { width: 43px; height: 40px; color: #fff3d7; flex: none; }
+.title { font: 700 19px Georgia, serif; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .subtitle { color: var(--muted); font-size: 11.5px; }
-.top-controls { display: flex; gap: 8px; align-items: center; }
+.top-controls { display: flex; gap: 8px; align-items: center; overflow-x: auto; }
 .seg { display: flex; gap: 3px; background: rgba(0,0,0,.2); padding: 3px; border-radius: 12px; border: 1px solid var(--line); }
-.seg button { border: 1px solid transparent; background: transparent; padding: 5px 9px; }
+.seg button { font-size: 12px; border: 1px solid transparent; background: transparent; padding: 5px 7px; }
 .seg button.active { background: rgba(56,189,248,.25); border-color: rgba(56,189,248,.6); }
 
 /* ---------- panels ---------- */
@@ -202,12 +201,46 @@ body.left-collapsed #legend { left: 46px; }
 .help-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px; }
 .help-grid p { margin: 0; line-height: 1.5; color: #cbd5e1; }
 
+/* Mission controls and campus plan */
+.high-quality .glass { backdrop-filter: blur(10px); }
+.brand { flex-shrink: 0; }
+#topbar { background: #142a41; border-bottom: 3px solid #be9863; }
+.seg button.active, button.active { background: #365878; border-color: #6e8da9; }
+#leftPanel, #tabRoute { --muted: #4c6271; --line: #c6d0d6; --accent: #69303b; --path: #126445; color: #15293a; }
+#leftPanel { background: #f8f7f3; }
+#leftPanel button:not(.active,.primary,.go,.collapse) { background: #fff; }
+#leftPanel button:hover:not(.active,.primary,.go,.collapse) { background: #e5edf1; }
+#leftPanel button.active, #leftPanel .go, #leftPanel .primary { color: white; }
+#leftPanel h2, #tabRoute h2 { color: white; background: #692331; padding: 8px 11px; margin: -1px 0 10px; border-radius: 5px; }
+#vueMission h2 { padding-right: 32px; }
+#leftPanel.collapsed .collapse { right: 2px; }
+#leftPanel .collapse { color: white; background: #692331; border-color: transparent; top: 14px; right: 15px; }
+#leftPanel select, #leftPanel select option, #leftPanel select optgroup { background: white; }
+#leftPanel .c-start { color: #006d85; }
+#leftPanel .c-goal { color: #a02175; }
+#leftPanel .telemetry div { background: #e8eff2; }
+#leftPanel input { accent-color: #186454; }
+#tabRoute { background: #f8f7f3; padding: 11px; border-radius: 7px; overflow-y: auto; }
+#tabRoute h2 { background: #243d57; }
+#campusMap { width: 100%; flex: none; background: #d0dcc8; border-radius: 6px; }
+.map-key { display: flex; gap: 13px; font-size: 12px; margin: 7px 0 14px; }
+.map-key span::before { content: ''; display: inline-block; width: 8px; height: 8px; background: #006edb; border-radius: 50%; margin-right: 5px; }
+.map-key span + span::before { background: #df239d; }
+#legend[hidden] { display: none; }
+#chatLog { max-height: min(14vh, 116px); }
+#assistant:not(:focus-within) .chips { display: none; }
+#assistant:not(:focus-within) #chatLog { max-height: 72px; }
+@media (max-width: 1280px) { .title span { display: none; } }
+@media (max-width: 990px) { .brand { gap: 5px; } .logo { width: 30px; } }
+
 /* ---------- responsive ---------- */
-@media (max-width: 1400px) { :root { --right-w: 360px; --left-w: 280px; } .subtitle { display: none; } }
+@media (max-width: 1400px) { :root { --right-w: 304px; --left-w: 280px; } .subtitle { display: none; } }
 @media (max-width: 1180px) { .seg button { padding: 5px 6px; font-size: 12px; } .accent { display: none; } }
 @media (max-width: 900px) {
   :root { --left-w: 260px; --right-w: 300px; }
   #topbar { height: auto; flex-wrap: wrap; padding: 6px; }
+  .title span { display: inline; }
+  .top-controls { width: 100%; }
   .panel { top: 120px; }
   #legend { display: none; }
   #assistant { left: 10px; right: 10px; }
@@ -227,7 +260,7 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); 
 
 @media (max-width: 700px) {
   #topbar { display: grid; grid-template-columns: minmax(0, 1fr); }
-  .top-controls { overflow-x: auto; padding-bottom: 3px; }
+  .top-controls { padding-bottom: 3px; }
   .panel { top: 116px; bottom: 112px; }
   #leftPanel, #rightDrawer { width: min(340px, calc(100vw - 56px)); }
   .panel.collapsed > :not(.collapse) { visibility: hidden; }
@@ -247,4 +280,47 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); 
   left: 18px;
   z-index: 30;
   padding: 8px 14px;
+}
+
+/* The same SVG runs on machines without WebGL. */
+.map-mode :is(#camSeg, #todSeg, #tgXray, #tgFx, #tgGraph, #mapHeading, .drone-follow) { display: none; }
+.map-mode #viewport { display: grid; place-items: center; padding: 118px calc(var(--right-w) + 26px) 135px calc(var(--left-w) + 26px); background: #e8eee6; }
+.map-mode.left-collapsed #viewport { padding-left: 46px; }
+.map-mode.right-collapsed #viewport { padding-right: 46px; }
+.map-mode #campusMap { height: 100%; max-height: calc(100vh - 250px); box-shadow: 0 2px 16px #172a3c20; }
+.map-mode #mapBuildings rect { cursor: pointer; }
+.map-mode #mapBuildings rect:hover { fill: #69303b; }
+.map-mode #campusMap > :not(#mapBuildings) { pointer-events: none; }
+#mapNames[hidden] { display: none; }
+#mapStatus { position: fixed; top: 77px; left: 50%; transform: translateX(-50%); padding: 6px 12px; border-radius: 8px; background: #19314a; font-weight: 600; }
+.map-mode.clean-view #viewport { padding: 16px; }
+.map-mode.clean-view #campusMap { max-height: calc(100vh - 32px); }
+.clean-view #mapStatus { display: none; }
+@media (max-width: 980px) {
+  .map-mode #viewport { padding: 155px 42px 115px; }
+  #mapStatus { top: 115px; white-space: nowrap; }
+}
+
+.visitRoom { padding-right:32px; margin:0 0 12px; }
+.visitRoom label { color:#724333; font-size:12px; font-weight:700; display:block; margin-bottom:4px; }
+.visitRoom select { width:100%; color:#172c3f; }
+.map-mode .visitRoom, #collisionNote[hidden] { display:none; }
+#collisionNote { position:fixed; z-index:33; bottom:118px; left:50%; transform:translateX(-50%); font-size:13px; font-weight:600; background:#13283cf0; color:#fff8ea; border-left:3px solid #dbaa6c; padding:9px 15px; border-radius:5px; pointer-events:none; width:max-content; max-width:90vw; text-align:center; }
+.clean-view #collisionNote { bottom:34px; }
+#tourBar:not([hidden]) {
+  position:fixed; top:16px; left:50%; transform:translateX(-50%); z-index:35;
+  display:flex; align-items:center; gap:10px; max-width:96vw; width:max-content;
+  background:#142938f5; color:#fff8e8; padding:9px 11px 12px; border-radius:12px;
+  box-shadow:0 5px 18px #07192844; overflow:hidden;
+}
+#tourBar::after {content:'';position:absolute;bottom:0;height:3px;left:0;width:var(--progress);background:#efbf79}
+#tourBar small {display:block;color:#efbf79;letter-spacing:2px;font:600 10px system-ui}
+#tourBar strong {display:block;font:600 19px Georgia,serif; margin-top:2px}
+#tourBar button {display:grid; place-items:center; height:38px; width:38px;flex:none;padding:0;border:1px solid #ffffff40;border-radius:50%;background:transparent;color:#fff;font:26px/1 Georgia,serif}
+#tourBar #tourPhoto {background:#efbf79;color:#192d39}
+#tourBar button:hover,#tourBar button:focus-visible {background:#fff6e6;color:#132839}
+@media(max-width:650px){
+  #tourBar:not([hidden]) {gap:6px;top:8px}
+  #tourBar strong {font-size:16px}
+  .clean-view #collisionNote {bottom:70px}
 }

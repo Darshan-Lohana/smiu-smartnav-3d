@@ -1,0 +1,11 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Open SMIU Navigator offline",
+      "type": "msedge",
+      "request": "launch",
+      "file": "${workspaceFolder}/dist/index.html"
+    }
+  ]
+}

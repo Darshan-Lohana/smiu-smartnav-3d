@@ -11,7 +11,7 @@
  */
 import * as THREE from 'three';
 import { BUILDINGS, stairTreadCount, floorName } from './campusData.js';
-import { GeoBatch, worldBox, hipRoof, pyramid, archPanel, archWindow, scaleUV } from './builderKit.js';
+import { GeoBatch, worldBox, hipRoof, pyramid, archCurve, archPanel, archWindow, scaleUV } from './builderKit.js';
 import { makeClockFaceTexture, makeTextTexture } from './textures.js';
 import { buildGrounds } from './campusGrounds.js';
 
@@ -21,7 +21,7 @@ import { buildGrounds } from './campusGrounds.js';
 function makePalette(T) {
   const S = (o) => new THREE.MeshStandardMaterial(o);
   return {
-    sandstone: S({ map: T.sandstone, bumpMap: T.sandstoneBump, bumpScale: 0.078, roughnessMap: T.sandstoneRoughness, color: 0xf6e2b8, roughness: 0.95 }),
+    sandstone: S({ map: T.sandstone, bumpMap: T.sandstoneBump, bumpScale: 0.078, roughnessMap: T.sandstoneRoughness, color: 0xfff3e2, roughness: 0.95 }),
     sandstoneDark: S({ map: T.sandstone, color: 0xb59769, roughness: 0.92 }),
     brick: S({ map: T.brick, bumpMap: T.brickBump, bumpScale: 0.08, roughnessMap: T.brickRoughness, roughness: 0.95 }),
     trim: S({ color: 0xf1e6cc, roughness: 0.75 }),
@@ -30,7 +30,7 @@ function makePalette(T) {
     stoneDark: S({ map: T.stone, color: 0x9d968a, roughness: 0.95 }),
     wood: S({ color: 0x5a3920, roughness: 0.7 }),
     shutter: S({ color: 0x2e6b57, roughness: 0.6 }),
-    window: S({ color: 0x1b2730, roughness: 0.2, metalness: 0.5, emissive: 0xffbe6a, emissiveIntensity: 0 }),
+    window: S({ color: 0x34434c, roughness: 0.27, metalness: 0.32, emissive: 0xffbe6a, emissiveIntensity: 0 }),
     concrete: S({ map: T.concrete, roughness: 0.85 }),
     darkConcrete: S({ map: T.concrete, color: 0x8a8781, roughness: 0.9 }),
     metal: S({ color: 0x8a939c, roughness: 0.35, metalness: 0.85 }),
@@ -48,7 +48,7 @@ function makePalette(T) {
     terrazzo: S({ map: T.terrazzo, bumpMap: T.terrazzoBump, bumpScale: 0.025, roughnessMap: T.terrazzoRoughness, color: 0xe3d8c6, roughness: 0.56 }),
     walnut: S({ color: 0x684735, roughness: 0.48 }),
     verdigris: S({ color: 0x244d46, metalness: 0.18, roughness: 0.5 }),
-    merlot: S({ color: 0x692e43, roughness: 0.81 }),
+    merlot: S({ color: 0x922535, roughness: 0.81 }),
     acoustic: S({ color: 0x283748, roughness: 0.91 }),
     frost: S({ color: 0xaccbdd, transparent: true, opacity: 0.43, roughness: 0.31, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true }),
     brass: S({ color: 0xb48038, metalness: 0.73, roughness: 0.39 }),
@@ -83,12 +83,16 @@ function facadeWindows(b, { axis, c, n, a0, a1, spacing, ys, w = 1.3, h = 2.6, k
   for (let i = 0; i < count; i++) {
     const a = start + i * spacing;
     if (skip(a)) continue;
+    // Don't draw a window, sill or shutter through an open doorway.
+    const gaps = axis === 'x' ? ({ '-26': [-37, -44], '26': [-38] })[c]
+      : ({ '-25': [-18, 18], '-32': [-30, 30], '-50': [-31, 31, -22] })[c];
+    if (gaps?.some(center => Math.abs(center - a) < 1.92)) continue;
     for (const y of ys) {
       if (axis === 'x') {
-        b.add(key, geo, { x: c + n * 0.04, y, z: a, ry });
+        b.add(key, geo, { x: c + n * 0.145, y, z: a, ry });
         if (sill) b.add(sill, worldBox(0.3, 0.12, w + 0.35), { x: c + n * 0.12, y: y - 0.06, z: a });
       } else {
-        b.add(key, geo, { x: a, y, z: c + n * 0.04, ry });
+        b.add(key, geo, { x: a, y, z: c + n * 0.145, ry });
         if (sill) b.add(sill, worldBox(w + 0.35, 0.12, 0.3), { x: a, y: y - 0.06, z: c + n * 0.12 });
       }
     }
@@ -117,6 +121,10 @@ function wall(batch, material, axis, fixed, start, end, base, top, doors = [], t
   const span = (a, b, low, high) => {
     if (b <= a || high <= low) return;
     const c = fixed - thickness / 2, d = fixed + thickness / 2;
+    // Use the same edges for the physical wall and the opening above each door.
+    if (!batch.walls) batch.walls = [];
+    const bounds = axis === 'x' ? [c, d, a, b] : [a, b, c, d];
+    batch.walls.push([...bounds, low, high]);
     if (axis === 'x') batch.span(material, c, d, low, high, a, b);
     else batch.span(material, a, b, low, high, c, d);
   };
@@ -135,6 +143,15 @@ function roomShell(batch, material, bounds, base, top, doors = {}) {
   wall(batch, material, 'x', x1, z0 + 0.12, z1 - 0.12, base, top, doors.east);
   wall(batch, material, 'z', z0, x0 - 0.12, x1 + 0.12, base, top, doors.north);
   wall(batch, material, 'z', z1, x0 - 0.12, x1 + 0.12, base, top, doors.south);
+}
+
+// Carved stone around the pointed arches, batched with the existing trim.
+function archTrim(width, spring, border) {
+  const shape = new THREE.Shape();
+  const inner = archCurve(width, spring, 0.72);
+  const outer = archCurve(width + border * 2, spring, 0.72);
+  shape.setFromPoints([...inner, ...outer.reverse()]);
+  return new THREE.ExtrudeGeometry(shape, { depth: 0.12, bevelEnabled: false });
 }
 
 function buildMainBuilding(pal, out) {
@@ -159,7 +176,8 @@ function buildMainBuilding(pal, out) {
   wall(b, 'sandstone', 'z', -50, -36.12, 36.12, base, base + fh, [-31, 31]);
   wall(b, 'sandstone', 'z', -50, -36.12, 36.12, base + fh, top, [-22]);
   wall(b, 'sandstone', 'x', -36, -50, -32, base, top, [-36]);
-  wall(b, 'sandstone', 'x', -26, -50, -32, base, top, [-37, -44]);
+  wall(b, 'sandstone', 'x', -26, -50, -32, base, base + fh, [-37]);
+  wall(b, 'sandstone', 'x', -26, -50, -32, base + fh, top, [-44]);
   wall(b, 'sandstone', 'x', 36, -50, -32, base, top, [-40]);
   wall(b, 'sandstone', 'x', 26, -50, -32, base, top, [-38]);
   b.span('trim', -35.8, 35.8, base + fh - 0.22, base + fh, -59.8, -50);
@@ -172,12 +190,34 @@ function buildMainBuilding(pal, out) {
   // Veranda (between arcade and front range): mid-floor slab
   b.span('trim', -28, 28, base + fh - 0.35, base + fh, -25, -22.6);
 
+  // Recessed veranda walls are shaded under the arcade even in Lite.
+  for (const side of [-1, 1]) {
+    for (const [start, end] of [[4.65, 16.9], [19.1, 28]]) {
+      b.box('sandstoneDark', end - start, fh * 2 - 0.24, 0.022, side * (start + end) / 2, base, -24.87);
+    }
+    b.box('sandstoneDark', 2.2, fh * 2 - 3.04, 0.022, 18 * side, base + 2.8, -24.87);
+  }
+
   // Front arcade — 12 bays per storey, buff stone below, red brick above
   const arch = archPanel(4, fh, 0.6, 2.7, 3.2, 0.72, 2.4);
+  const frame = archTrim(2.7, 3.2, 0.19);
   for (let x = -26; x <= 26; x += 4) {
     if (Math.abs(x) < 4) continue;
     b.add('sandstone', arch, { x, y: base, z: -22.3 });
     b.add('brick', arch, { x, y: base + fh, z: -22.3 });
+    for (const y of [base, base + fh]) {
+      b.add('trim', frame, { x, y, z: -21.99 });
+      for (const side of [-1, 1]) {
+        const cx = x + 1.46 * side;
+        b.box('trim', 0.2, 3.2, 0.16, cx, y, -21.95);
+        b.box('trim', 0.46, 0.17, 0.36, cx, y + 3.03, -21.95);
+        b.box('sandstoneDark', 0.42, 0.32, 0.28, cx, y, -21.95);
+      }
+    }
+    b.box('wood', 2.85, 0.08, 0.09, x, base + fh + 0.94, -22.18);
+    for (let post = -4; post <= 4; post++) {
+      b.box('wood', 0.05, 0.94, 0.06, x + post * 0.30, base + fh, -22.18);
+    }
   }
   b.span('trim', -28, 28, base + fh - 0.3, base + fh + 0.15, -22.75, -21.85);
   b.span('trim', -28.2, 28.2, top - 0.45, top, -22.85, -21.75);
@@ -225,6 +265,16 @@ function buildMainBuilding(pal, out) {
     b.add('roof', pyramid(0.9, 1.3), { x: sx * 4.3, y: base + 9.05, z: -17.35 });
   }
 
+  // Clock tower piers, twin recesses and the entrance arch.
+  b.add('trim', archTrim(4.8, 4.2, 0.35), { y: base, z: -17.39 });
+  for (const side of [-1, 1]) {
+    b.box('trim', 0.34, 4.2, 0.32, side*2.57, base, -17.32);
+    b.box('trim', 0.67, 0.24, 0.46, side*2.57, base+3.96, -17.32);
+    b.box('brick', 0.62, 18.55, 0.48, side*4.05, base+fh, -22.42);
+    b.box('trim', 0.16, 18.55, 0.14, side*3.65, base+fh, -22.17);
+    b.add('window', archWindow(1.64, 3.65, 0.72), { x: side*1.42, y: 12.96, z: -22.43 });
+    b.add('trim', archTrim(1.64, 2.59, 0.14), { x: side*1.42, y: 12.96, z: -22.4 });
+  }
   // Windows — outer faces, courtyard faces and behind the veranda
   const ys = [base + 1.1, base + fh + 1.1];
   facadeWindows(b, { axis: 'x', c: -36, n: -1, a0: -60, a1: -32, spacing: 4, ys, skip: (z) => Math.abs(z + 36) < 1.5 });
@@ -287,11 +337,16 @@ function buildTalpurHouse(pal, out) {
   // colonnade (two storeys)
   const col = new THREE.CylinderGeometry(0.24, 0.29, fh - 0.8, 14);
   for (let x = 47; x <= 77.01; x += 3) {
+    if (x === 62) continue; // keep the central entrance clear
     for (const yb of [base, base + fh]) {
       b.add('trim', col, { x, y: yb + 0.25 + (fh - 0.8) / 2, z: -18.1 });
       b.span('trim', x - 0.4, x + 0.4, yb, yb + 0.25, -18.5, -17.7);
       b.span('trim', x - 0.42, x + 0.42, yb + fh - 0.55, yb + fh - 0.3, -18.52, -17.68);
     }
+  }
+  const verandaArch = archPanel(3, 1.95, 0.4, 2.54, 0.34, 0.5);
+  for (let x = 48.5; x < 77; x += 3) {
+    for (const y of [base, base + fh]) b.add('stone', verandaArch, { x, y: y + fh - 1.95, z: -18.1 });
   }
   // upper-veranda balustrade
   b.span('trim', 46, 78, base + fh + 0.95, base + fh + 1.07, -18.0, -17.78);
@@ -302,13 +357,13 @@ function buildTalpurHouse(pal, out) {
   // windows with green timber shutters
   const shutterWin = (axis, c, n, a, y) => {
     if (axis === 'z') {
-      b.box('window', 1.2, 2.3, 0.06, a, y, c + n * 0.03);
+      b.box('window', 1.2, 2.3, 0.06, a, y, c + n * 0.14);
       b.box('trim', 1.5, 0.14, 0.3, a, y - 0.12, c + n * 0.12);
-      for (const s of [-1, 1]) b.box('shutter', 0.58, 2.3, 0.06, a + s * 0.92, y, c + n * 0.08);
+      for (const s of [-1, 1]) b.box('shutter', 0.58, 2.3, 0.06, a + s * 0.92, y, c + n * 0.16);
     } else {
-      b.box('window', 0.06, 2.3, 1.2, c + n * 0.03, y, a);
+      b.box('window', 0.06, 2.3, 1.2, c + n * 0.14, y, a);
       b.box('trim', 0.3, 0.14, 1.5, c + n * 0.12, y - 0.12, a);
-      for (const s of [-1, 1]) b.box('shutter', 0.06, 2.3, 0.58, c + n * 0.08, y, a + s * 0.92);
+      for (const s of [-1, 1]) b.box('shutter', 0.06, 2.3, 0.58, c + n * 0.16, y, a + s * 0.92);
     }
   };
   for (let x = 48.5; x <= 76; x += 3) {
@@ -339,25 +394,14 @@ function buildTalpurHouse(pal, out) {
 /* IT Tower (modern glass & concrete, 6 levels)                               */
 /* ------------------------------------------------------------------------- */
 function createDetailedStaircase(graph, edge, materials, signs) {
-  const group = new THREE.Group();
-  group.name = `Staircase ${edge.a} → ${edge.b}`;
   const floor = graph.node(edge.a);
   const points = graph.edgePolyline(edge);
   const width = floor.building === 'IT' ? 1.44 : 2.0;
-  const outline = new THREE.LineBasicMaterial({ color: 0x182937, transparent: true, opacity: 0.16 });
+  // Combine steps, trim and rails by material instead of drawing each piece.
+  const batch = new GeoBatch();
   const step = new THREE.BoxGeometry(1, 1, 1);
-  const edgeGeometry = new THREE.EdgesGeometry(step);
-  const box = (material, w, h, d, x, y, z, yaw, outlined = false) => {
-    const mesh = new THREE.Mesh(step, material);
-    mesh.scale.set(w, h, d);
-    mesh.position.set(x, y, z);
-    mesh.rotation.y = yaw;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    if (outlined) mesh.add(new THREE.LineSegments(edgeGeometry, outline));
-    group.add(mesh);
-  };
-  const upright = new THREE.Vector3(0, 0, 1);
+  const box = (key, w, h, d, x, y, z, yaw) =>
+    batch.add(key, step, { x, y, z, ry: yaw, sx: w, sy: h, sz: d });
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1], b = points[i];
     const dx = b.x - a.x, dz = b.z - a.z, rise = b.y - a.y;
@@ -367,7 +411,7 @@ function createDetailedStaircase(graph, edge, materials, signs) {
     const count = stairTreadCount(a, b, BUILDINGS[floor.building].floorH);
     if (!count) {
       if (i !== 1 && i !== points.length - 1) {
-        box(materials.concrete, width, 0.18, run + 0.02, (a.x + b.x) / 2, a.y - 0.09, (a.z + b.z) / 2, yaw, true);
+        box('concrete', width, 0.18, run + 0.02, (a.x + b.x) / 2, a.y - 0.09, (a.z + b.z) / 2, yaw);
       }
       continue;
     }
@@ -377,23 +421,33 @@ function createDetailedStaircase(graph, edge, materials, signs) {
       const t = (k + 0.5) / count, top = a.y + (k + 1) * height;
       const x = a.x + dx * t, z = a.z + dz * t;
       const thickness = height + 0.15;
-      box(materials.concrete, width, thickness, depth, x, top - thickness / 2, z, yaw, true);
-      box(materials.nosing, width - 0.08, 0.025, 0.032,
+      box('concrete', width, thickness, depth, x, top - thickness / 2, z, yaw);
+      box('nosing', width - 0.08, 0.025, 0.032,
         a.x + dx * (k + 0.04) / count, top + 0.012, a.z + dz * (k + 0.04) / count, yaw);
     }
     for (const side of [-1, 1]) {
       const sx = side * width * 0.47 * dz / run, sz = -side * width * 0.47 * dx / run;
-      for (const t of [0, 0.5, 1]) {
-        box(materials.metal, 0.045, 0.95, 0.045, a.x + dx * t + sx, a.y + rise * t + 0.475, a.z + dz * t + sz, yaw);
+      // Keep turning room at both ends. Solid bounds use the same inset.
+      const railStart = 0.15, railEnd = 0.85;
+      const postCount = Math.ceil(run / 0.36);
+      for (let j=0; j<=postCount; j++) {
+        const t = railStart + (railEnd - railStart) * j / postCount;
+        box('metal', 0.035, 0.95, 0.035, a.x+dx*t+sx, a.y+rise*t+0.475, a.z+dz*t+sz, yaw);
       }
-      for (const [heightOffset, thickness] of [[0.95, 0.05], [-0.11, 0.14]]) {
-        const rail = new THREE.Mesh(step, materials.metal);
-        rail.scale.set(thickness, thickness, Math.hypot(run, rise));
-        rail.position.set((a.x + b.x) / 2 + sx, (a.y + b.y) / 2 + heightOffset, (a.z + b.z) / 2 + sz);
-        rail.quaternion.setFromUnitVectors(upright, new THREE.Vector3(dx, rise, dz).normalize());
-        group.add(rail);
+      for (const [heightOffset, thickness] of [[0.95, 0.065], [0.22, 0.035]]) {
+        const rail = new THREE.BoxGeometry(thickness, thickness, Math.hypot(run, rise) * (railEnd - railStart));
+        rail.rotateX(-Math.atan2(rise, run));
+        batch.add(heightOffset > 0.5 ? 'timber' : 'metal', rail, {
+          x: (a.x+b.x)/2+sx, y: (a.y+b.y)/2+heightOffset, z: (a.z+b.z)/2+sz, ry:yaw,
+        });
       }
     }
+  }
+  const group = batch.build(materials, { name: `Staircase ${edge.a} → ${edge.b}` });
+  const steps = group.children.find(mesh => mesh.material === materials.concrete);
+  if (steps) {
+    const outline = new THREE.LineBasicMaterial({ color: 0x182937, transparent: true, opacity: 0.16 });
+    steps.add(new THREE.LineSegments(new THREE.EdgesGeometry(steps.geometry), outline));
   }
   const landing = graph.node(edge.b);
   const sign = makeSign(floorName(landing.floor), 1.1, 0.3, { width: 384, height: 110, bg: '#122a40', fg: '#fff', border: '#38bdf8' });
@@ -513,7 +567,7 @@ function buildAuxiliary(pal, out) {
   roomShell(b, 'brick', [-62, -46, 26, 40], base, 11.3, { north: [-51.1], south: [-52.1] });
   b.span('roof', -62.3, -45.7, 11.3, 12.1, 25.7, 40.3);
   b.span('trim', -62.0, -46.0, base + 5.3, base + 5.55, 26.0, 40.0);
-  for (let x = -60; x <= -47.9; x += 2.4) if (Math.abs(x + 54) > 1.6) b.box('window', 1.0, 8.6, 0.12, x, base + 1.4, 25.95);
+  for (let x = -60; x <= -47.9; x += 2.4) if (Math.abs(x + 51.1) > 1.8) b.box('window', 1.0, 8.6, 0.12, x, base + 1.4, 25.95);
   for (let z = 28.5; z <= 38.1; z += 2.4) b.box('window', 0.12, 8.6, 1.0, -45.95, base + 1.4, z);
   b.span('trim', -56, -52, base + 3.3, base + 3.6, 24.4, 26);                  // door canopy
   b.span('sandstoneDark', -56, -52, 0, 0.25, 24.4, 25.5);
@@ -698,9 +752,12 @@ function furnishInteriors(id, graph, group, palette, out) {
     for (const dx of [-0.18, 0.18]) {
       for (const dz of [-0.15, 0.15]) box('blackSteel', 0.035, 0.43, 0.035, x + dx, y, z + dz);
     }
-    box('upholstery', w, 0.075, d, x, y + 0.43, z);
-    box('blackSteel', 0.04, 0.31, 0.04, x, y + 0.43, z + d / 2 - 0.035);
-    box('upholstery', w, 0.22, 0.075, x, y + 0.68, z + d / 2 - 0.04);
+    const auditorium = id === 'AUX' && x < -62;
+    const seat = auditorium ? 'merlot' : 'upholstery';
+    const back = z + (auditorium ? -1 : 1) * (d / 2 - 0.04);
+    box(seat, w, 0.075, d, x, y + 0.43, z);
+    box('blackSteel', 0.04, 0.31, 0.04, x, y + 0.43, back);
+    box(seat, w, 0.34, 0.085, x, y + 0.58, back);
   };
   const monitor = (x, y, z, w = 0.49) => {
     box('blackSteel', w + 0.046, 0.33, 0.05, x, y + 0.075, z);
@@ -742,6 +799,14 @@ function furnishInteriors(id, graph, group, palette, out) {
   if (id === 'MB') {
     const a = plan.ADMIN, m = plan.JINNAH_MUSEUM, c = plan.CR_A02, q = plan.MB_COURTYARD;
     flooring('marble', -20.3, a.y, -28.5, 30.9, 6.7);
+    flooring('marble', 0, a.y, -26.7, 7.3, 8.5);
+    floorBorder('walnut', 0, a.y, -26.7, 6.4, 8.2);
+    for (const z of [-23.4, -27.1, -30.8]) {
+      box('walnut', 7.8, 0.23, 0.21, 0, a.y + 4.95, z);
+      box('blackSteel', 0.05, 0.98, 0.05, 0, a.y + 4, z);
+      batch.add('opal', new THREE.CylinderGeometry(0.2, 0.14, 0.42, 6), { y: a.y + 3.8, z });
+      box('brass', 0.34, 0.05, 0.34, 0, a.y + 3.57, z);
+    }
     flooring('marble', 20.3, m.y, -28.5, 30.9, 6.7);
     floorBorder('brass', -20.3, a.y, -28.5, 30.45, 6.21);
     floorBorder('verdigris', 20.3, m.y, -28.5, 30.45, 6.21);
@@ -913,6 +978,14 @@ function furnishInteriors(id, graph, group, palette, out) {
     place(-73.0, hall.y, 58.0, 12.95, 3.15, (x,y,z,w,d) => box('wood', w, 0.65, d, x, y, z), 0.65);
     ribbedPanel(-73, hall.y + 0.64, 61.66, 15.2, 3.2, -1, 'merlot', 'walnut');
     presentation(-73, hall.y + 1.25, 61.41, 9.0, 1.95, false, -1);
+    // Pleated side curtains and gold valance above the stage.
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 10; i++) {
+        box('merlot', 0.21, 3.6, 0.23, -73 + side * (4.7 + i * 0.19), hall.y + 0.65, 61.04 + 0.13 * (i % 2));
+      }
+    }
+    box('merlot', 13, 0.7, 0.21, -73, hall.y + 3.65, 60.95);
+    box('brass', 13, 0.056, 0.24, -73, hall.y + 3.63, 60.93);
     // The front edge and fluted surround make the stage readable from the aisle.
     box('amber', 12.91, 0.045, 0.033, -73.0, hall.y + 0.54, 56.42);
     floorBorder('brass', -54, library.y, 33, 14.95, 13.0);
@@ -921,8 +994,8 @@ function furnishInteriors(id, graph, group, palette, out) {
       box('brass', w - 0.2, 0.056, 0.061, x, y + 0.9, z);
       for (const direction of [-1, 1]) box('opal', 0.545, 0.056, 0.224, x + direction * 0.77, y + 0.95, z);
     });
-    for (const x of [-80, -78, -76, -73, -68, -66]) {
-      for (const z of [40, 42.1, 44.2, 46.3, 48.4, 50.5, 52.6]) place(x, hall.y, z, 0.65, 0.68, chair, 0.93);
+    for (const x of [-80,-79.2,-78.4,-77.6,-76.8,-75.1,-74.3,-73.5,-72.7,-71.9,-71.1,-68.9,-68.1,-67.3,-66.5,-65.7,-64.9,-64.1,-63.3]) {
+      for (const z of [39.3,40.65,42,43.35,44.7,47.6,48.95,50.3,51.65,53]) place(x, hall.y, z, 0.65, 0.68, chair, 0.93);
     }
     for (const x of [-59.8, -57.8, -48.8]) place(x, library.y, 33, 0.84, 6.2, (px, y, z, w, d) => {
       box('wood', w, 2.18, 0.07, px, y, z + d / 2 - 0.048);
@@ -1057,8 +1130,9 @@ export function buildCampus(scene, graph, textures) {
     furnishInteriors(id, graph, group, pal, out);
     const stairs = graph.edges.filter((edge) => edge.type === 'stairs' && graph.node(edge.a).building === id);
     const staircaseMaterials = {
-      concrete: (mats.concrete || pal.concrete).clone(), metal: pal.metal.clone(),
-      nosing: new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 0.45 }),
+      concrete: (mats.concrete || pal.concrete).clone(),
+      metal: pal.blackSteel.clone(), timber: pal.wood.clone(),
+      nosing: new THREE.MeshStandardMaterial({ color: 0xd1b381, roughness: 0.58, metalness: 0.21 }),
     };
     for (const edge of stairs) {
       const staircase = createDetailedStaircase(graph, edge, staircaseMaterials, out.signs);
@@ -1110,7 +1184,10 @@ export function buildCampus(scene, graph, textures) {
       const night = state.night, golden = state.golden;
       interiorIntensity = 0.78 + golden * 0.25 + night * 0.52;
       for (const rec of buildings.values()) if (rec.windowMat) rec.windowMat.emissiveIntensity = night * 1.25 + golden * 0.12;
-      if (out.itGlass) out.itGlass.emissiveIntensity = 0.04 + night * 1.5 + golden * 0.25;
+      if (out.itGlass) {
+        out.itGlass.emissiveIntensity = 0.1 + night * 1.5 + golden * 0.25;
+        out.itGlass.opacity = 0.45 - 0.22 * night;
+      }
       if (out.clockMaterial) out.clockMaterial.emissiveIntensity = night * 0.9;
       for (const s of out.signs) s.material.emissiveIntensity = 0.1 + night * 1.0;
       if (out.elevator) out.elevator.material.emissiveIntensity = 0.15 + night * 0.8;

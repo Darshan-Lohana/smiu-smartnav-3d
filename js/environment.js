@@ -7,12 +7,12 @@ import { mulberry32 } from './textures.js';
 
 const PRESETS = {
   day: {
-    sunElev: 47, sunAzim: 140, sunColor: '#fff0d8', sunInt: 2.8,
+    sunElev: 47, sunAzim: 143, sunColor: '#fff0d8', sunInt: 2.58,
     hemiSky: '#d4e6ff', hemiGround: '#6c6650', hemiInt: 0.83,
     rimColor: '#a9d3ff', rimInt: 0.22,
-    top: '#377aba', horizon: '#c7dae7', bottom: '#a2aaad',
+    top: '#226bb6', horizon: '#badcf6', bottom: '#a2aaad',
     cloud: '#f1eee9', cloudInt: 0.34,
-    fog: '#c9d8de', fogDensity: 0.0018, exposure: 1.12,
+    fog: '#c1d7ea', fogDensity: 0.0018, exposure: 1.12,
     night: 0, golden: 0, sunGlow: 0.35, sunDisc: 1.0, stars: 0, envInt: 0.75,
   },
   golden: {
@@ -163,7 +163,7 @@ export class Environment {
     scene.add(this.sky);
     this.envScene = new THREE.Scene();
     this.envScene.add(new THREE.Mesh(skyGeo, this.skyMat));
-    this.pmrem = new THREE.PMREMGenerator(renderer);
+    this.pmrem = null;
     this.envRT = null;
 
     // --- stars + moon
@@ -185,7 +185,7 @@ export class Environment {
 
     // --- lights
     this.sun = new THREE.DirectionalLight(0xffffff, 3);
-    this.sun.castShadow = true;
+    this.sun.castShadow = false;
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
     sc.left = -135; sc.right = 135; sc.top = 135; sc.bottom = -135; sc.near = 10; sc.far = 600;
@@ -229,7 +229,21 @@ export class Environment {
     scene.add(this.rainMesh);
 
     this._apply(true);
-    this._rebuildEnvMap();
+  }
+
+  setHighQuality(high) {
+    this.renderer.shadowMap.enabled = this.sun.castShadow = high;
+    if (high) {
+      this.pmrem = new THREE.PMREMGenerator(this.renderer);
+      this._rebuildEnvMap();
+    } else {
+      this.scene.environment = null;
+      this.envRT.dispose();
+      this.pmrem.dispose();
+      this.sun.shadow.dispose();
+      this.sun.shadow.map = this.envRT = this.pmrem = null;
+    }
+    this._apply(true);
   }
 
   _clonePreset(p) {
@@ -241,7 +255,7 @@ export class Environment {
   onChange(fn) { this.listeners.push(fn); }
 
   get state() {
-    return { mode: this.mode, night: this.cur.night, golden: this.cur.golden, rain: this.rain };
+    return { high: !!this.pmrem, mode: this.mode, night: this.cur.night, golden: this.cur.golden, rain: this.rain };
   }
 
   /** Switch to 'day' | 'golden' | 'night' with a smooth ~2.5 s transition. */
@@ -273,7 +287,8 @@ export class Environment {
     this.sun.intensity = c.sunInt * (1 - 0.62 * rain);
     this.hemi.color.copy(c.hemiSky);
     this.hemi.groundColor.copy(c.hemiGround);
-    this.hemi.intensity = c.hemiInt * (1 - 0.15 * rain);
+    // Replace the expensive sky reflections with soft fill light in Lite.
+    this.hemi.intensity = (c.hemiInt + (this.pmrem ? 0 : c.envInt)) * (1 - 0.15 * rain);
     this.rim.color.copy(c.rimColor);
     this.rim.intensity = c.rimInt * (1 - 0.58 * rain);
     this.rim.position.set(-dir.x * 90, 45, -dir.z * 90);
@@ -301,6 +316,7 @@ export class Environment {
   }
 
   _rebuildEnvMap() {
+    if (!this.pmrem) return;
     const u = this.skyMat.uniforms;
     const prev = u.uIntensity.value;
     u.uIntensity.value = this.cur.envInt;

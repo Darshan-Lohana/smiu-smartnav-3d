@@ -13,14 +13,14 @@ import { BUILDINGS, stairTreadCount } from './campusData.js';
 
 export const STATE_COLORS = {
   idle: '#9fb4d0', start: '#00e5ff', goal: '#ff3df2', frontier: '#ffb300',
-  explored: '#ff2d55', current: '#ffffff', path: '#00ff88', replaced: '#6b7280',
+  explored: '#ff2d55', current: '#ffffff', path: '#6bef38', replaced: '#6b7280',
 };
 const NODE_Y = 1.5;      // beacon height above the walkable floor
 const EDGE_Y = 0.28;     // tube height above the floor
 const ROUTE_Y = 0.14;    // ribbon height above each tread or walking surface
 
 function ribbonGeometry(points) {
-  const widths = [-0.31, -0.13, 0.13, 0.31];
+  const widths = [-0.52, -0.29, 0.29, 0.52];
   const positions = [], colors = [], indices = [];
   const sides = [];
   for (let i = 1; i < points.length; i++) {
@@ -44,6 +44,22 @@ function ribbonGeometry(points) {
       }
     });
     lastSide = next;
+  }
+  // White direction chevrons share the route mesh. Skip stairs and lifts.
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i], side = sides[i - 1];
+    const length = a.distanceTo(b);
+    if (!side || length < 1.1 || Math.abs(b.y - a.y) > 0.45) continue;
+    const count = Math.ceil(length / 2.65);
+    for (let j = 0; j < count; j++) {
+      const p = a.clone().lerp(b, (j + 0.5) / count);
+      const start = positions.length / 3;
+      for (const [x, z] of [[-0.38,-0.23],[0,0.09],[0.38,-0.23],[-0.38,0.01],[0,0.33],[0.38,0.01]]) {
+        positions.push(p.x + side.x*x - side.y*z, p.y + 0.024 + z*(b.y-a.y)/length, p.z + side.y*x + side.x*z);
+        colors.push(4, 1, 8, 1);
+      }
+      for (const index of [0,1,3,3,1,4,1,2,4,4,2,5]) indices.push(start + index);
+    }
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -171,7 +187,7 @@ export class GraphOverlay {
       const pts = [];
       for (const p of this.graph.edgePolyline(e)) {
         const point = new THREE.Vector3(p.x, p.y + EDGE_Y, p.z);
-        if (!pts.length || pts.at(-1).distanceToSquared(point) > 1e-8) pts.push(point);
+        if (!pts.length || pts[pts.length - 1].distanceToSquared(point) > 1e-8) pts.push(point);
       }
       if (pts.length < 2) { this.edgeRanges.set(e.id, [offset, 0]); continue; }
       const path = new THREE.CurvePath();
@@ -216,20 +232,20 @@ export class GraphOverlay {
       return m;
     };
     this.startRing = ring(STATE_COLORS.start);
-    this.goalRing = ring('#ffd24a');
+    this.goalRing = ring(STATE_COLORS.goal);
     this.startBeam = beam(STATE_COLORS.start, 14);
     this.goalBeam = beam(STATE_COLORS.goal, 40);
     this.group.add(this.startRing, this.goalRing, this.startBeam, this.goalBeam);
     // Glowing route ribbon with softened shoulders and moving light pulses.
     const ribbon = { vertexColors: true, side: THREE.DoubleSide, transparent: true, depthWrite: false };
-    this.pathMat = new THREE.MeshBasicMaterial({ ...ribbon, color: new THREE.Color(STATE_COLORS.path).multiplyScalar(1.7), opacity: 0.88 });
+    this.pathMat = new THREE.MeshBasicMaterial({ ...ribbon, color: STATE_COLORS.path, toneMapped: false, opacity: 0.9 });
     this.pathGhostMat = new THREE.MeshBasicMaterial({ ...ribbon, color: STATE_COLORS.path, opacity: 0.21, depthTest: false });
     this.pathMesh = null;
     const P = 14;
     const pg = new THREE.BufferGeometry();
     pg.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P * 3), 3));
     this.pulses = new THREE.Points(pg, new THREE.PointsMaterial({
-      map: this.textures.glow, color: 0x7dffc0, size: 2.4, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
+      map: this.textures.glow, color: 0xcaff93, size: 1.3, transparent: true, depthTest: true, depthWrite: false, blending: THREE.AdditiveBlending,
     }));
     this.pulses.visible = false;
     this.pulses.frustumCulled = false;
@@ -244,6 +260,8 @@ export class GraphOverlay {
   /* ------------------------------------------------------------ settings */
   setVisible(v) {
     this.visible = v;
+    if (this.pathGhost) this.pathGhost.visible = v;
+    this._placeMarkers();
     for (const o of [this.spheres, this.halos, this.stems, this.edges, this.edgesGhost]) o.visible = v;
     this._updateLabels();
   }
@@ -255,7 +273,8 @@ export class GraphOverlay {
   _placeMarkers() {
     const place = (ring, beam, id) => {
       const n = id && this.graph.node(id);
-      ring.visible = beam.visible = !!n;
+      ring.visible = !!n && (this.visible || id === this.goal);
+      beam.visible = !!n && this.visible;
       if (!n) return;
       ring.position.set(n.x, n.y + 0.07, n.z);
       beam.position.set(n.x, n.y, n.z);
@@ -366,7 +385,6 @@ export class GraphOverlay {
       const inf = this.info.get(id);
       const special = id === this.start || id === this.goal || id === this.hover;
       let show = this.visible && this.labelMode !== 'off' && (this.labelMode === 'all' || n.key || !!inf || special);
-      if (!this.visible && (id === this.start || id === this.goal) && this.labelMode !== 'off') show = true;
       L.obj.visible = show;
       L.el.dataset.state = id === this.start ? 'start' : id === this.goal ? 'goal' : st;
       L.el.classList.toggle('has-metrics', !!inf);
@@ -379,7 +397,7 @@ export class GraphOverlay {
     const pts = [];
     const append = ({ x, y, z }) => {
       const point = new THREE.Vector3(x, y + ROUTE_Y, z);
-      if (!pts.length || pts.at(-1).distanceToSquared(point) > 1e-8) pts.push(point);
+      if (!pts.length || pts[pts.length - 1].distanceToSquared(point) > 1e-8) pts.push(point);
     };
     for (let i = 1; i < path.length; i++) {
       const e = this.graph.findEdge(path[i - 1], path[i]);
@@ -413,6 +431,7 @@ export class GraphOverlay {
     this.pathMesh = new THREE.Mesh(geo, this.pathMat);
     this.pathGhost = new THREE.Mesh(geo, this.pathGhostMat);
     this.pathGhost.renderOrder = 985;
+    this.pathGhost.visible = this.visible;
     this.group.add(this.pathMesh, this.pathGhost);
     const cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + pts[i].distanceTo(pts[i - 1]));

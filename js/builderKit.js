@@ -74,6 +74,7 @@ export class GeoBatch {
   /** Merge into a Group with one mesh per material key. */
   build(materials, { name = 'batch', noShadow = [], noReceive = [] } = {}) {
     const group = new THREE.Group();
+    if (this.walls) group.userData.walls = this.walls;
     group.name = name;
     for (const [key, geos] of this.parts) {
       const mat = materials[key];

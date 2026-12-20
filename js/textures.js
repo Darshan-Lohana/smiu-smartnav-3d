@@ -196,7 +196,7 @@ export function createTextures(maxAniso = 8) {
   {
     const [c, ctx] = makeCanvas(512, 512);
     const r = mulberry32(11);
-    masonry(ctx, 512, 512, r, { bw: 128, bh: 64, base: [40, 52, 72], vary: [6, 10, 8], mortar: '#b89d6e', mortarW: 3 });
+    masonry(ctx, 512, 512, r, { bw: 128, bh: 64, base: [34, 40, 75], vary: [6, 10, 8], mortar: '#b89d6e', mortarW: 3 });
     speckle(ctx, 512, 512, r, 9000, 0.08, 0.1, 2);
     T.sandstone = toTexture(c, { aniso });
   }
@@ -204,7 +204,7 @@ export function createTextures(maxAniso = 8) {
   {
     const [c, ctx] = makeCanvas(512, 512);
     const r = mulberry32(22);
-    masonry(ctx, 512, 512, r, { bw: 64, bh: 512 / 20, base: [12, 55, 38], vary: [6, 14, 10], mortar: '#d9c9ad', mortarW: 3 });
+    masonry(ctx, 512, 512, r, { bw: 64, bh: 512 / 20, base: [12, 44, 48], vary: [6, 14, 10], mortar: '#d9c9ad', mortarW: 3 });
     speckle(ctx, 512, 512, r, 7000, 0.05, 0.12, 2);
     T.brick = toTexture(c, { aniso });
   }
@@ -224,7 +224,7 @@ export function createTextures(maxAniso = 8) {
     for (let y = 0, row = 0; y < 512; y += rowH, row++) {
       const off = row % 2 ? tileW / 2 : 0;
       for (let x = -off; x < 512; x += tileW) {
-        const l = 38 + (r() - 0.5) * 10;
+        const l = 47 + (r() - 0.5) * 10;
         const g = ctx.createLinearGradient(x, 0, x + tileW, 0);
         g.addColorStop(0, hsl(14 + r() * 6, 58, l - 8));
         g.addColorStop(0.5, hsl(16 + r() * 6, 62, l + 6));

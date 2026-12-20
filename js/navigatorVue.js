@@ -66,7 +66,7 @@ export function mountNavigator(navigator, speeds) {
         setStepFree: (event) => setStepFree(event.target.checked),
         setAutoWalk: (event) => { navigator.state.autoWalk = event.target.checked; },
         setRun: (event) => { navigator.character.running = event.target.checked; },
-        setFollow: (event) => { navigator.rig.followAvatar = event.target.checked; },
+        setFollow: (event) => { if (navigator.rig) navigator.rig.followAvatar = event.target.checked; },
         runScenario(scenario) {
           navigator.reset();
           navigator.setStart(scenario.start ?? 'GATE');
@@ -74,9 +74,9 @@ export function mountNavigator(navigator, speeds) {
           navigator.setAlgo('astar');
           view.stepFree = navigator.state.avoidStairs = scenario.stepFree;
           navigator.state.events.clear();
-          navigator.env.setRain(false);
+          navigator.env?.setRain(false);
           navigator._applyConditions();
-          for (const id of navigator.campus.crowd.groups.keys()) navigator.campus.crowd.setActive(id, false);
+          for (const id of navigator.campus.crowd?.groups.keys() || []) navigator.campus.crowd.setActive(id, false);
           if (scenario.outage) navigator.toggleEvent('elevatorOutage', true);
           document.querySelector('[data-tab="tabRoute"]').click();
           navigator._setPanelCollapsed('rightDrawer', false);

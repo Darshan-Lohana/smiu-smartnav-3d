@@ -6,10 +6,10 @@ const damp = (k, dt) => 1 - Math.exp(-k * dt);
 export class StudentAvatar {
   constructor() {
     const fabric = (color, roughness = 0.84) => new THREE.MeshStandardMaterial({ color, roughness });
-    const skin = fabric(0xa96d4a, 0.58), hair = fabric(0x251a15), jacket = fabric(0x465342);
-    const seams = fabric(0x323b33), denim = fabric(0x3c4655), rubber = fabric(0xbeb6a0, 0.74);
-    const canvas = fabric(0x57463b), canvasTrim = fabric(0x392d28), shoe = fabric(0x433d34);
-    const dark = fabric(0x28231f), paper = fabric(0xdde2dc);
+    const skin = fabric(0xa96d4a, 0.58), hair = fabric(0x1c181b), shirt = fabric(0x6397d1);
+    const seams = fabric(0x355b88), denim = fabric(0x343a46), rubber = fabric(0xbeb6a0, 0.74);
+    const canvas = fabric(0x41495a), canvasTrim = fabric(0x232934), shoe = fabric(0x272b34);
+    const dark = fabric(0x191820), paper = fabric(0xdde2dc);
     const sphere = new THREE.SphereGeometry(1, 16, 12);
     const part = (parent, geometry, material, x, y, z, casts = true) => {
       const mesh = new THREE.Mesh(geometry, material);
@@ -39,17 +39,27 @@ export class StudentAvatar {
     this.torso = joint(this.hips, 0, 0);
     oval(this.hips, denim, 0, 0.005, -0.005, 0.16, 0.105, 0.102);
 
-    // An elliptical jacket cross-section with distinct waist, chest and shoulders.
+    // An elliptical shirt cross-section with distinct waist, chest and shoulders.
     const tailoring = [[0, 0.055], [0.145, 0.065], [0.16, 0.16], [0.195, 0.37],
       [0.201, 0.49], [0.187, 0.533], [0.105, 0.557], [0.064, 0.579], [0, 0.58]];
-    const coat = new THREE.LatheGeometry(tailoring.map(([r, y]) => new THREE.Vector2(r, y)), 24);
-    coat.scale(1, 1, 0.63);
-    part(this.torso, coat, jacket, 0, 0, 0);
+    const uniform = new THREE.LatheGeometry(tailoring.map(([r, y]) => new THREE.Vector2(r, y)), 24);
+    uniform.scale(1, 1, 0.63);
+    part(this.torso, uniform, shirt, 0, 0, 0);
     softBox(this.torso, seams, 0, 0.32, 0.12, 0.012, 0.4, 0.009, 0.003);
-    softBox(this.torso, paper, 0.105, 0.37, 0.121, 0.058, 0.08, 0.008, 0.006).rotation.z = 0.06;
-    softBox(this.torso, canvas, 0, 0.335, -0.177, 0.30, 0.375, 0.15, 0.046);
-    softBox(this.torso, canvasTrim, 0, 0.25, -0.254, 0.25, 0.159, 0.049, 0.022);
-    softBox(this.torso, seams, 0, 0.329, -0.276, 0.206, 0.012, 0.009, 0.004);
+    // SMIU lanyard, ID card and folded collar.
+    const lanyard = fabric(0x88283d), zip = fabric(0x8894a1);
+    softBox(this.torso, paper, 0, 0.268, 0.143, 0.074, 0.094, 0.008, 0.005);
+    softBox(this.torso, seams, 0, 0.295, 0.149, 0.070, 0.016, 0.003, 0.001);
+    for (const side of [-1, 1]) {
+      softBox(this.torso, shirt, side * 0.052, 0.525, 0.081, 0.076, 0.082, 0.031, 0.008).rotation.z = side * 0.47;
+      softBox(this.torso, lanyard, side * 0.039, 0.417, 0.136, 0.012, 0.231, 0.008, 0.002).rotation.z = -side * 0.31;
+    }
+    softBox(this.torso, canvas, 0, 0.303, -0.177, 0.325, 0.438, 0.17, 0.062);
+    softBox(this.torso, canvasTrim, 0, 0.205, -0.262, 0.273, 0.165, 0.063, 0.025);
+    softBox(this.torso, zip, 0, 0.263, -0.294, 0.236, 0.006, 0.005, 0.002);
+    softBox(this.torso, zip, -0.087, 0.248, -0.299, 0.011, 0.032, 0.004, 0.002);
+    softBox(this.torso, canvasTrim, 0, 0.37, -0.261, 0.091, 0.038, 0.009, 0.004);
+    part(this.torso, new THREE.TorusGeometry(0.045, 0.009, 6, 10, Math.PI), canvasTrim, 0, 0.516, -0.17);
     for (const side of [-1, 1]) {
       const strap = new THREE.CatmullRomCurve3([[side * 0.123, 0.17, 0.106], [side * 0.131, 0.40, 0.121],
         [side * 0.134, 0.535, 0.059], [side * 0.13, 0.538, -0.062], [side * 0.115, 0.455, -0.172]]
@@ -74,12 +84,17 @@ export class StudentAvatar {
     oval(this.neck, skin, 0, 0.149, 0.081, 0.014, 0.023, 0.015);
     oval(this.neck, dark, 0, 0.115, 0.078, 0.018, 0.002, 0.004, false);
 
+    // Tapered sleeves and trouser legs stay joined as the elbows and knees bend.
+    const taper = (parent, mat, profile) => {
+      const g = new THREE.LatheGeometry(profile.map(([y, r]) => new THREE.Vector2(r, y)), 12);
+      part(parent, g, mat, 0, 0, 0);
+    };
     const pair = (side) => {
       const upper = joint(this.torso, side * 0.208, 0.489, 0);
       const lower = joint(upper, 0, -0.258);
-      oval(upper, jacket, 0, -0.087, 0, 0.067, 0.158, 0.065);
-      oval(lower, jacket, 0, -0.084, 0.004, 0.05, 0.137, 0.049);
-      part(lower, new THREE.CylinderGeometry(0.046, 0.042, 0.028, 12), seams, 0, -0.206, 0.005);
+      taper(upper, shirt, [[-0.303,0.048],[-0.228,0.058],[-0.08,0.066],[0.006,0.07],[0.048,0.049],[0.062,0]]);
+      oval(lower, skin, 0, -0.084, 0.004, 0.046, 0.137, 0.046);
+      part(lower, new THREE.CylinderGeometry(0.061, 0.055, 0.048, 12), shirt, 0, -0.044, 0.005);
       oval(lower, skin, 0, -0.248, 0.017, 0.039, 0.063, 0.024);
       oval(lower, skin, side * -0.029, -0.233, 0.031, 0.015, 0.032, 0.017);
       return { upper, lower };
@@ -90,8 +105,8 @@ export class StudentAvatar {
       const upper = joint(this.hips, side * 0.094, 0);
       const lower = joint(upper, 0, -0.438);
       const foot = joint(lower, 0, -0.438);
-      oval(upper, denim, 0, -0.207, 0.004, 0.082, 0.254, 0.086);
-      oval(lower, denim, 0, -0.185, -0.009, 0.063, 0.239, 0.069);
+      taper(upper, denim, [[-0.485,0.036],[-0.446,0.064],[-0.255,0.075],[-0.092,0.093],[0,0.09],[0.079,0.04]]);
+      taper(lower, denim, [[-0.439,0.058],[-0.399,0.061],[-0.31,0.055],[-0.14,0.069],[0,0.064],[0.047,0.044]]);
       softBox(foot, rubber, 0, -0.039, 0.047, 0.13, 0.048, 0.251, 0.018);
       oval(foot, shoe, 0, -0.003, 0.062, 0.064, 0.04, 0.117);
       softBox(foot, rubber, 0, 0.033, 0.079, 0.057, 0.008, 0.025, 0.003);

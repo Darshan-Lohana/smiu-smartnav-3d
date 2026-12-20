@@ -4,28 +4,42 @@ An interactive Vue 3 and Three.js web app that models the Sindh Madressatul Isla
 
 > The campus is a **stylised, scaled model** built for an AI lab. Building positions, rooms and coordinates are approximations, not an official SMIU map. Every coordinate lives in `js/campusData.js`, so you can adjust it to a real site plan.
 
+## Room tour
+
+Use the arrows at the top of a tour to move between stops. Drag to frame a view and press the camera button to save a JPEG postcard on your device. Press T to try different lighting before taking a picture.
+
+Use **Interior tour** in the left panel to visit one of 27 views. Each stop changes the starting position and opens the first-person camera. Drag to look around and use WASD to move. Press C or Esc to bring back Mission Control, 1 to follow the student and 2 for an overhead view.
+
+The rooms use original procedural 3D geometry inspired by the reference boards. Wall openings and their collision bounds share coordinates. The nearby objects are checked in an 8 m grid. The third-person camera pulls in when blocked. Fine details are grouped in instances and culled by distance and floor.
+
+Open `/tests/walkthrough.test.html` on the Vite server for 3D route, door, stair and room checks. WebGL 2 is needed to load this test page.
+
+## Graphics
+
+The navigator starts in **Lite** mode for older laptops. It limits the 3D view to 30 fps and a maximum of 691,200 rendered pixels while keeping menus and labels at screen resolution. Click **⚡ Lite** in the top bar to switch to **High** for dynamic shadows, reflections and bloom. Click **✨ High** to switch back.
+
+The first view follows the student from the Main Gate. The **Route** tab shows your position in blue and the destination in pink. Run a search to see the green path on both maps. Press **G** for the full search graph, **1** for third person, **2** for drone, **3** for first person and **C** for a clear view.
+
 ## Run it
 
-### VS Code
+Extract the entire ZIP to a fresh folder. Open the top-level `index.html` using Chrome or Edge, or double-click `START.bat` on Windows. No server or internet connection is needed. The same offline build is in `dist/index.html` in the project. If WebGL 2 is unavailable the navigator uses a 2D map. Use the Map button or append `?map=1` to the served URL to start in 2D.
 
-Open this repository folder in VS Code. With Node.js 22 LTS installed, run:
+### Edit in VS Code
+
+Open the repository root containing `package.json`. For live source edits, install Node.js 22.12+ or 24 LTS, then use the terminal.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Open the local URL printed by Vite. Run `npm run build` to generate `dist/`.
+Use the address printed by the terminal and keep it open. In Windows PowerShell use `npm.cmd` if scripts are blocked. Open `/tests/algorithms.test.html` on the Vite server to run the algorithm tests.
 
-### Packaged build
-
-After building, Windows users with Python 3 can start the included `start.bat`.
-On macOS or Linux, run `python3 -m http.server 8765 --directory dist` and open
-`http://localhost:8765`. The built assets run offline.
+Without an install, `npm run dev` and `npm start` use the packaged build. Run `npm run build` after installing dependencies to regenerate the editable project's `dist/index.html`. Live Server in that project opens the latest local build.
 
 ## Walkthrough controls
 
-Press **1** for third-person follow and the elevated indoor camera, **2** for
+Press **1** for third-person follow and the close indoor camera, **2** for
 orbit, or **V** for first person. Use **WASD** in the walkable corridors or
 select **Walk Path** to follow a planned route, including elevator rides.
 Press **L** or use **Labels ON/OFF** to toggle street signs and floating labels.
@@ -117,4 +131,4 @@ tests/algorithms.test.html  all-pairs test suite (A*/UCS optimal for all pairs, 
 tests/preview.html      scene-only render preview
 ```
 
-Open `http://localhost:5173/tests/algorithms.test.html` to run the algorithm test-suite in the browser.
+Open `/tests/algorithms.test.html` on the Vite URL to run the algorithm test-suite in the browser.

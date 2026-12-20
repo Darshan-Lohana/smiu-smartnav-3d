@@ -3,9 +3,10 @@
   "version": "1.0.0",
   "description": "Vue 3 and Three.js campus navigator with interactive AI search demonstrations.",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build --base=./",
-    "preview": "vite preview"
+    "start": "node scripts/start.cjs start",
+    "dev": "node scripts/start.cjs dev",
+    "build": "node scripts/start.cjs build",
+    "preview": "node scripts/start.cjs start"
   },
   "type": "module",
   "dependencies": {

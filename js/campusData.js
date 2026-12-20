@@ -19,7 +19,7 @@
 
 export const CAMPUS_BOUNDS = { x0: -90, x1: 90, z0: -72, z1: 72 };
 
-export const STAIR_STEPS_PER_FLOOR = 16;
+export const STAIR_STEPS_PER_FLOOR = 28;
 export function stairTreadCount(a, b, floorHeight) {
   const rise = Math.abs(b.y - a.y);
   return rise < 1e-6 ? 0 : Math.max(1, Math.round(STAIR_STEPS_PER_FLOOR * rise / floorHeight));
@@ -278,8 +278,8 @@ doorway('East Hall Door', 'MB_SIDE_E', 'MB_EAST_HALL', 'steps', [36, -40], [-1, 
 doorway('West Courtyard Arch', 'MB_COURTYARD', 'MB_WEST_HALL', 'indoor', [-26, -37], [-1, 0], [[-20, MB_G, -37]]);
 doorway('East Courtyard Arch', 'MB_COURTYARD', 'MB_EAST_HALL', 'indoor', [26, -38], [1, 0], [[20, MB_G, -38]]);
 
-doorway('Admin Front Door', 'MB_ENTRANCE', 'ADMIN', 'indoor', [-18, -25], [0, -1], [[-4.9, MB_G, -21.2]]);
-doorway('Museum Front Door', 'MB_ENTRANCE', 'JINNAH_MUSEUM', 'indoor', [18, -25], [0, -1], [[4.9, MB_G, -21.2]]);
+doorway('Admin Front Door', 'MB_ENTRANCE', 'ADMIN', 'indoor', [-18, -25], [0, -1], [[-4.9, MB_G, -20], [-18, MB_G, -20.78]]);
+doorway('Museum Front Door', 'MB_ENTRANCE', 'JINNAH_MUSEUM', 'indoor', [18, -25], [0, -1], [[4.9, MB_G, -20], [18, MB_G, -20.78]]);
 doorway('Admin Rear Door', 'ADMIN', 'MB_WEST_HALL', 'indoor', [-30, -32], [0, -1], [[-19.4, MB_G, -29.3]]);
 doorway('Museum Rear Door', 'JINNAH_MUSEUM', 'MB_EAST_HALL', 'indoor', [30, -32], [0, -1], [[19.4, MB_G, -29.3]]);
 doorway('CR-A02 Door', 'MB_STAIRS_1', 'CR_A02', 'indoor', [-22, -50], [0, -1], [[-22, MB_1, -44]]);

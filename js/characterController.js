@@ -72,6 +72,7 @@ export class CharacterController {
     this.onElevator = false;
     this.position.set(n.x, n.y, n.z);
     this.currentNode = id;
+    if (n.kind === 'elevator' && this.campus.elevator) this.campus.elevator.car.position.y = n.y;
     const connection = this.graph.neighbors(id).find(({ edge }) => edge.type !== 'elevator');
     const forward = connection && this.graph.edgePolyline(connection.edge, id)
       .find((point) => Math.hypot(point.x - n.x, point.z - n.z) > 0.15);
@@ -135,8 +136,8 @@ export class CharacterController {
       if (approach) {
         const { edge, point, tail } = approach;
         if (approach.distance > MOVE_EPSILON) pts.push(routePoint(point, null, this.graph));
-        for (const p of tail.slice(0, -1)) pts.push(routePoint(p, edge, this.graph, pts.at(-1).p));
-        pts.push(routePoint(first, edge, this.graph, pts.at(-1).p, first.id, 0));
+        for (const p of tail.slice(0, -1)) pts.push(routePoint(p, edge, this.graph, pts[pts.length - 1].p));
+        pts.push(routePoint(first, edge, this.graph, pts[pts.length - 1].p, first.id, 0));
       } else {
         pts.push(routePoint(first, null, this.graph, pts[0].p, first.id, 0));
       }
@@ -149,9 +150,14 @@ export class CharacterController {
         pts.push(routePoint(points[k], edge, this.graph, points[k - 1], arrival ? path[i] : null, arrival ? i : null));
       }
     }
+    // Check complete segments, including a return from manual exploration.
+    if (this.campus.world && !this.campus.world.checkRoute(pts)) {
+      this.stop();
+      return;
+    }
     const cum = [0];
     for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + pts[i].p.distanceTo(pts[i - 1].p));
-    this.route = { pts, cum, s: 0, seg: 1, path, total: cum.at(-1), stalled: 0 };
+    this.route = { pts, cum, s: 0, seg: 1, path, total: cum[cum.length - 1], stalled: 0 };
     if (this.route.total < MOVE_EPSILON) this._arrive();
   }
 
@@ -225,7 +231,7 @@ export class CharacterController {
         const t = THREE.MathUtils.clamp(((x - from.x) * dx + (z - from.z) * dz) / lengthSquared, 0, 1);
         const cx = from.x + dx * t, cz = from.z + dz * t;
         const lateral = Math.hypot(x - cx, z - cz);
-        const width = edge.doorway ? 1.1 - this.radius : edge.type === 'stairs' ? 0.68 : a.building && b.building ? 1.65 : 0.9;
+        const width = edge.doorway ? 1.1 - this.radius : edge.type === 'stairs' ? (a.building === 'IT' ? 0.35 : 0.6) : a.building && b.building ? 1.65 : 0.9;
         if (!allowOutside && lateral > width) continue;
         const count = edge.type === 'stairs' ? stairTreadCount(from, to, BUILDINGS[a.building].floorH) : 0;
         const y = this._walkHeight(from, to, t, count);
@@ -279,12 +285,21 @@ export class CharacterController {
   _manualSurface(x, z) {
     const path = this._walkableSurface(x, z);
     if (path) {
-      const normal = this._collisionNormal(this.campus.interiorColliders || [], x, path.y, z);
+      if (path.edge.type === 'elevator_door' && this.campus.elevator) {
+        this.campus.elevator.car.position.y = path.y;
+      }
+      const normal = this._collisionNormal(this.campus.world?.near(x, z) || this.campus.interiorColliders || [], x, path.y, z);
       return { ...path, normal };
     }
     if (!this._insideFootprint(x, z) && this.position.y <= MAX_STEP_CHANGE) {
-      const normal = this._collisionNormal(this.campus.colliders, x, 0, z);
+      const normal = this._collisionNormal(this.campus.world?.near(x, z) || this.campus.colliders, x, 0, z);
       return { x, y: 0, z, stairs: false, normal };
+    }
+    // Walk freely on the modelled floors. Keep stair voids and shafts closed.
+    const world = this.campus.world;
+    const floor = world?.floor(x, this.position.y, z);
+    if (floor != null) {
+      return { x, y: floor, z, stairs: false, normal: this._collisionNormal(world.near(x, z), x, floor, z) };
     }
     const near = this._walkableSurface(x, z, true);
     if (!near) return null;
@@ -297,6 +312,7 @@ export class CharacterController {
     const pos = this.position;
     let surface = this._manualSurface(pos.x + dx, pos.z + dz);
     if (surface?.normal?.obstacle) {
+      this.campus.world?.contact(surface.normal.obstacle);
       const origin = this._manualSurface(pos.x, pos.z);
       const escapedDepth = origin?.normal?.obstacle === surface.normal.obstacle
         && surface.normal.depth + MOVE_EPSILON < origin.normal.depth;
@@ -446,12 +462,12 @@ export class CameraRig {
     this.controls.minDistance = 8;
     this.controls.maxDistance = 420;
     this.controls.target.set(0, 0, -7);
-    camera.position.set(-73, 84, 132);
+    camera.position.set(-12, 115, 148);
     this.controls.update();
     this.followAvatar = true;
     this.followYaw = character.yaw;
-    this.orbitPitch = 0.25;
-    this.distance = 6.1;
+    this.orbitPitch = 0.145;
+    this.distance = 3.85;
     this.lookYaw = character.yaw;
     this.lookPitch = 0;
     this.pullback = 0;
@@ -513,7 +529,7 @@ export class CameraRig {
     this.char.object.visible = mode !== 'first';
     if (mode === 'third') {
       this.followYaw = this.char.yaw;
-      this.orbitPitch = 0.25;
+      this.orbitPitch = 0.145;
       this.indoorWeight = Number(this.char.isIndoor);
     }
     if (mode === 'first') {
@@ -532,6 +548,10 @@ export class CameraRig {
   }
 
   _clipBoom(eye, camera) {
+    if (this.char.campus.world) {
+      this.char.campus.world.clipCamera(eye, camera);
+      return;
+    }
     const ray = this._occlusionRay;
     ray.origin.copy(eye);
     const length = ray.direction.subVectors(camera, eye).length();
@@ -557,15 +577,15 @@ export class CameraRig {
       const fwd = new THREE.Vector3(Math.sin(this.followYaw), 0, Math.cos(this.followYaw));
       const right = new THREE.Vector3(-fwd.z, 0, fwd.x);
       const arm = this.distance + this.pullback;
-      const back = THREE.MathUtils.lerp(Math.cos(this.orbitPitch) * arm, 3.25 + this.pullback * 0.28, indoor);
-      const height = THREE.MathUtils.lerp(1.36 + Math.sin(this.orbitPitch) * arm, 4.05, indoor);
+      const back = THREE.MathUtils.lerp(Math.cos(this.orbitPitch) * arm, 2.55 + this.pullback * 0.12, indoor);
+      const height = THREE.MathUtils.lerp(1.36 + Math.sin(this.orbitPitch) * arm, 2.23, indoor);
       const anchor = c.position.clone();
       anchor.y += 1.46;
-      pos.copy(c.position).addScaledVector(fwd, -back).addScaledVector(right, 0.82 - indoor * 0.48);
+      pos.copy(c.position).addScaledVector(fwd, -back).addScaledVector(right, 0.47 - indoor * 0.22);
       pos.y += height;
-      look.copy(anchor).addScaledVector(fwd, 2.55 - indoor * 2);
-      look.addScaledVector(right, 0.44 - indoor * 0.32);
-      look.y -= indoor * 0.38;
+      look.copy(anchor).addScaledVector(fwd, 2.55 - indoor * 1.35);
+      look.addScaledVector(right, 0.24 - indoor * 0.16);
+      look.y += 0.58 - indoor * 0.65;
       this._clipBoom(anchor, pos);
       pos.y = Math.max(0.55, pos.y);
     } else if (this.mode === 'first') {
@@ -574,7 +594,7 @@ export class CameraRig {
       pos.y += 1.65;
       look.copy(pos).add(new THREE.Vector3(Math.sin(yaw) * Math.cos(this.lookPitch), Math.sin(this.lookPitch), Math.cos(yaw) * Math.cos(this.lookPitch)));
     } else {
-      const p = this.transition?.dronePose || this._lastDrone || { pos: new THREE.Vector3(-73, 84, 132), target: new THREE.Vector3(0, 0, -7) };
+      const p = this.transition?.dronePose || this._lastDrone || { pos: new THREE.Vector3(-12, 115, 148), target: new THREE.Vector3(0, 0, -7) };
       pos.copy(p.pos);
       look.copy(p.target);
     }
@@ -596,7 +616,7 @@ export class CameraRig {
       }
     }
     const targetFov = this.mode === 'drone' ? 55 : this.mode === 'first' ? 65
-      : THREE.MathUtils.lerp(55, 59, this.indoorWeight) + this.pullback * 1.35;
+      : THREE.MathUtils.lerp(47, 59, this.indoorWeight) + this.pullback * 1.35;
     if (Math.abs(this.camera.fov - targetFov) > 0.03) {
       this.camera.fov += (targetFov - this.camera.fov) * damp(5, dt);
       this.camera.updateProjectionMatrix();
